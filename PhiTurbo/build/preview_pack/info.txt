@@ -1,0 +1,4 @@
+Name: MultiTouch Test
+Song: test.mp3
+Chart: chart.json
+Level: TEST Lv.1

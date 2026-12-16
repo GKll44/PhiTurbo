@@ -1,0 +1,283 @@
+{
+ "BPMList": [
+  {
+   "bpm": 120.0,
+   "startTime": [
+    0,
+    0,
+    1
+   ]
+  }
+ ],
+ "META": {
+  "RPEVersion": 1,
+  "background": "",
+  "charter": "test",
+  "composer": "test",
+  "id": "test",
+  "level": "TEST Lv.1",
+  "name": "MultiTouch Test",
+  "offset": 0,
+  "song": "",
+  "difficulty": 1
+ },
+ "judgeLineList": [
+  {
+   "Name": "line",
+   "Texture": "line.png",
+   "bpmfactor": 1.0,
+   "zOrder": 0,
+   "father": -1,
+   "isCover": 0,
+   "isGif": 0,
+   "Group": 0,
+   "eventLayers": [
+    null
+   ],
+   "notes": [
+    {
+     "type": 1,
+     "startTime": [
+      4,
+      0,
+      1
+     ],
+     "endTime": [
+      4,
+      0,
+      1
+     ],
+     "positionX": -370.0,
+     "speed": 1.0,
+     "size": 1.0,
+     "alpha": 255,
+     "yOffset": 0,
+     "above": 1,
+     "isFake": 0,
+     "visibleTime": 999.0,
+     "judgeArea": 1.0
+    },
+    {
+     "type": 1,
+     "startTime": [
+      4,
+      0,
+      1
+     ],
+     "endTime": [
+      4,
+      0,
+      1
+     ],
+     "positionX": 370.0,
+     "speed": 1.0,
+     "size": 1.0,
+     "alpha": 255,
+     "yOffset": 0,
+     "above": 1,
+     "isFake": 0,
+     "visibleTime": 999.0,
+     "judgeArea": 1.0
+    },
+    {
+     "type": 1,
+     "startTime": [
+      8,
+      0,
+      1
+     ],
+     "endTime": [
+      8,
+      0,
+      1
+     ],
+     "positionX": -370.0,
+     "speed": 1.0,
+     "size": 1.0,
+     "alpha": 255,
+     "yOffset": 0,
+     "above": 1,
+     "isFake": 0,
+     "visibleTime": 999.0,
+     "judgeArea": 1.0
+    },
+    {
+     "type": 1,
+     "startTime": [
+      8,
+      0,
+      1
+     ],
+     "endTime": [
+      8,
+      0,
+      1
+     ],
+     "positionX": 370.0,
+     "speed": 1.0,
+     "size": 1.0,
+     "alpha": 255,
+     "yOffset": 0,
+     "above": 1,
+     "isFake": 0,
+     "visibleTime": 999.0,
+     "judgeArea": 1.0
+    },
+    {
+     "type": 1,
+     "startTime": [
+      12,
+      0,
+      1
+     ],
+     "endTime": [
+      12,
+      0,
+      1
+     ],
+     "positionX": -370.0,
+     "speed": 1.0,
+     "size": 1.0,
+     "alpha": 255,
+     "yOffset": 0,
+     "above": 1,
+     "isFake": 0,
+     "visibleTime": 999.0,
+     "judgeArea": 1.0
+    },
+    {
+     "type": 1,
+     "startTime": [
+      12,
+      0,
+      1
+     ],
+     "endTime": [
+      12,
+      0,
+      1
+     ],
+     "positionX": 370.0,
+     "speed": 1.0,
+     "size": 1.0,
+     "alpha": 255,
+     "yOffset": 0,
+     "above": 1,
+     "isFake": 0,
+     "visibleTime": 999.0,
+     "judgeArea": 1.0
+    },
+    {
+     "type": 1,
+     "startTime": [
+      16,
+      0,
+      1
+     ],
+     "endTime": [
+      16,
+      0,
+      1
+     ],
+     "positionX": -370.0,
+     "speed": 1.0,
+     "size": 1.0,
+     "alpha": 255,
+     "yOffset": 0,
+     "above": 1,
+     "isFake": 0,
+     "visibleTime": 999.0,
+     "judgeArea": 1.0
+    },
+    {
+     "type": 1,
+     "startTime": [
+      16,
+      0,
+      1
+     ],
+     "endTime": [
+      16,
+      0,
+      1
+     ],
+     "positionX": 370.0,
+     "speed": 1.0,
+     "size": 1.0,
+     "alpha": 255,
+     "yOffset": 0,
+     "above": 1,
+     "isFake": 0,
+     "visibleTime": 999.0,
+     "judgeArea": 1.0
+    },
+    {
+     "type": 1,
+     "startTime": [
+      20,
+      0,
+      1
+     ],
+     "endTime": [
+      20,
+      0,
+      1
+     ],
+     "positionX": -370.0,
+     "speed": 1.0,
+     "size": 1.0,
+     "alpha": 255,
+     "yOffset": 0,
+     "above": 1,
+     "isFake": 0,
+     "visibleTime": 999.0,
+     "judgeArea": 1.0
+    },
+    {
+     "type": 1,
+     "startTime": [
+      20,
+      0,
+      1
+     ],
+     "endTime": [
+      20,
+      0,
+      1
+     ],
+     "positionX": 370.0,
+     "speed": 1.0,
+     "size": 1.0,
+     "alpha": 255,
+     "yOffset": 0,
+     "above": 1,
+     "isFake": 0,
+     "visibleTime": 999.0,
+     "judgeArea": 1.0
+    },
+    {
+     "type": 1,
+     "startTime": [
+      24,
+      0,
+      1
+     ],
+     "endTime": [
+      24,
+      0,
+      1
+     ],
+     "positionX": 0.0,
+     "speed": 1.0,
+     "size": 1.0,
+     "alpha": 255,
+     "yOffset": 0,
+     "above": 1,
+     "isFake": 0,
+     "visibleTime": 999.0,
+     "judgeArea": 1.0
+    }
+   ]
+  }
+ ]
+}
