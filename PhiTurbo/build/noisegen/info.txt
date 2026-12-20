@@ -1,4 +1,0 @@
-Name: NoiseField Test
-Song: test.mp3
-Chart: chart.json
-Level: TEST
