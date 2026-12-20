@@ -2,6 +2,7 @@
   <Configurations>
     <Platform Name="x64" />
     <Platform Name="x86" />
+    <Platform Name="ARM64" />
   </Configurations>
   <Project Path="PhiTurbo/PhiTurbo.vcxproj" Id="10e4bb0b-f5cc-4192-8992-1e140d2e2b46" />
 </Solution>

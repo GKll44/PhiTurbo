@@ -74,6 +74,8 @@ bool   g_mouseDownPrev = false;
 GLFWframebuffersizefun g_sizeCb = nullptr;
 GLFWcursorposfun       g_cursorCb = nullptr;
 GLFWmousebuttonfun     g_buttonCb = nullptr;
+GLFWcharfun            g_charCb = nullptr;   // 软键盘输入 → 玩家名编辑框
+GLFWkeyfun             g_keyCb = nullptr;    // 退格 / 完成键
 
 std::string g_assetRoot;
 std::string g_writableRoot;
@@ -584,6 +586,16 @@ void glfwSetMouseButtonCallback(GLFWwindow* window, GLFWmousebuttonfun cb) {
     g_buttonCb = cb;
 }
 
+void glfwSetCharCallback(GLFWwindow* window, GLFWcharfun cb) {
+    (void)window;
+    g_charCb = cb;
+}
+
+void glfwSetKeyCallback(GLFWwindow* window, GLFWkeyfun cb) {
+    (void)window;
+    g_keyCb = cb;
+}
+
 // ============================================================
 // platform.h 实现
 // ============================================================
@@ -639,6 +651,100 @@ int pfPickPoll(std::string& out) {
     if (r == "@cancel") return 2;     // 取消 / 失败
     out = r;
     return 1;
+}
+
+// ---------------- 软键盘文本输入 ----------------
+// Java 侧 EditText 的 TextWatcher 把文本变化写进静态字段，C++ 每帧取回，
+// 按 UTF-8 码点做增量 diff，再转成桌面同款 char/backspace/enter 回调。
+// 这样开始界面的编辑缓冲、字节上限、UTF-8 裁剪逻辑一个字都不用改。
+
+static std::string g_lastInputText;
+
+static std::vector<size_t> utf8CodepointOffsets(const std::string& s) {
+    std::vector<size_t> offsets;
+    for (size_t i = 0; i < s.size(); ) {
+        offsets.push_back(i);
+        const unsigned char c = (unsigned char)s[i];
+        size_t n = 1;
+        if ((c & 0xE0) == 0xC0) n = 2;
+        else if ((c & 0xF0) == 0xE0) n = 3;
+        else if ((c & 0xF8) == 0xF0) n = 4;
+        const size_t left = s.size() - i;
+        i += (n < left) ? n : left;
+    }
+    offsets.push_back(s.size());   // 末尾哨兵，码点数 = size()-1
+    return offsets;
+}
+
+static unsigned int utf8DecodeAt(const std::string& s, size_t at) {
+    const unsigned char c0 = (unsigned char)s[at];
+    if (c0 < 0x80) return c0;
+    const unsigned char c1 = at + 1 < s.size() ? (unsigned char)s[at + 1] : 0;
+    const unsigned char c2 = at + 2 < s.size() ? (unsigned char)s[at + 2] : 0;
+    const unsigned char c3 = at + 3 < s.size() ? (unsigned char)s[at + 3] : 0;
+    if ((c0 & 0xE0) == 0xC0) return ((c0 & 0x1F) << 6) | (c1 & 0x3F);
+    if ((c0 & 0xF0) == 0xE0) return ((c0 & 0x0F) << 12) | ((c1 & 0x3F) << 6) | (c2 & 0x3F);
+    if ((c0 & 0xF8) == 0xF0) return ((c0 & 0x07) << 18) | ((c1 & 0x3F) << 12) |
+                                    ((c2 & 0x3F) << 6) | (c3 & 0x3F);
+    return 0xFFFD;
+}
+
+void pfShowTextInput(bool show, const char* initialText) {
+    if (show) {
+        // 先对齐基线，Java 侧回填初值时不会再产生回显事件
+        g_lastInputText = initialText ? initialText : "";
+        callJavaString("showTextInput", g_lastInputText.c_str());
+    } else {
+        callJavaString("hideTextInput", "");
+        g_lastInputText.clear();
+    }
+}
+
+void pfPollTextInput() {
+    if (!g_charCb && !g_keyCb) return;
+    const std::string r = callJavaString("pollTextInput", "");
+    if (r.empty() || r == "@idle") return;
+
+    bool done = false;
+    std::string text;
+    if (r.compare(0, 6, "@text:") == 0) {
+        text = r.substr(6);
+    } else if (r.compare(0, 6, "@done:") == 0) {
+        done = true;
+        text = r.substr(6);
+    } else {
+        return;
+    }
+
+    const std::vector<size_t> oldOfs = utf8CodepointOffsets(g_lastInputText);
+    const std::vector<size_t> newOfs = utf8CodepointOffsets(text);
+    const size_t oldCount = oldOfs.size() - 1;
+    const size_t newCount = newOfs.size() - 1;
+
+    size_t common = 0;
+    while (common < oldCount && common < newCount) {
+        const size_t o = oldOfs[common], n = newOfs[common];
+        const size_t oLen = oldOfs[common + 1] - o;
+        const size_t nLen = newOfs[common + 1] - n;
+        if (oLen == nLen && g_lastInputText.compare(o, oLen, text, n, nLen) == 0) {
+            ++common;
+        } else {
+            break;
+        }
+    }
+
+    if (g_keyCb) {
+        for (size_t i = oldCount; i > common; --i)
+            g_keyCb(g_window, GLFW_KEY_BACKSPACE, GLFW_PRESS, 0, 0);
+    }
+    if (g_charCb) {
+        for (size_t i = common; i < newCount; ++i)
+            g_charCb(g_window, utf8DecodeAt(text, newOfs[i]));
+    }
+    if (done && g_keyCb)
+        g_keyCb(g_window, GLFW_KEY_ENTER, GLFW_PRESS, 0, 0);
+
+    g_lastInputText = text;
 }
 
 bool pfCanRender() {

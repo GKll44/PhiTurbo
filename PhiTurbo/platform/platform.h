@@ -50,6 +50,13 @@ bool pfPickStart(const char* filter);
 // 0 = 还没选完；1 = 已选（out 为本地绝对路径）；2 = 取消 / 失败 / 不支持
 int pfPickPoll(std::string& out);
 
+// ---------------- 软键盘文本输入（桌面为空实现）----------------
+// 显示/隐藏系统输入法，initialText 作为编辑框初值。
+// 输入过程中 pfPollTextInput 每帧把变化转成 GLFW char/key 回调，
+// 业务层无需区分桌面键盘与手机输入法。
+void pfShowTextInput(bool show, const char* initialText);
+void pfPollTextInput();
+
 // ---------------- 渲染表面 ----------------
 // Android 切后台 / 被文件选择器遮挡时 EGL 表面会被销毁，
 // 这时不能再发 GL 命令，主循环要跳过绘制只泵事件

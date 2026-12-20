@@ -126,6 +126,13 @@ bool pfCanRender() {
     return true;
 }
 
+// 桌面 / iOS 用真实键盘或 GLFW 回调，不需要系统输入法桥
+void pfShowTextInput(bool show, const char* initialText) {
+    (void)show; (void)initialText;
+}
+
+void pfPollTextInput() {}
+
 #endif   // !PHI_PLATFORM_ANDROID
 
 void pfSleepMs(int ms) {

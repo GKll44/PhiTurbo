@@ -37,6 +37,9 @@ enum JudgeType {
     JUDGE_GOOD,
     JUDGE_BAD,
     JUDGE_MISS,
+    // Perfect+（大 P）：比 Perfect 更严格，计分/准确率与 Perfect 同权。
+    // 追加在末尾，保持既有 0..=3 的下标语义不变。
+    JUDGE_PERFECT_PLUS,
     JUDGE_COUNT
 };
 
@@ -60,6 +63,8 @@ struct Note {
     bool  headJudged;
     bool  isMulti;
     bool  headPerfect;
+    // hold 头判按下时的真实偏移（秒），按住结束后随结果一起提交。
+    float headOffset = 0.0f;
     JudgeType holdHeadJudge;
     bool  holdFinished;
     bool  manualPreJudged = false;
@@ -203,8 +208,37 @@ struct ChartGameState {
 // 结算数据
 // ============================================================
 
+// 手打判定的附加统计，口径与 prpr/src/judge.rs 的 JudgeInner 对齐。
+// judgeCounts / comboCount / maxCombo / score 仍是全局主状态，这里只放缺失的部分。
+struct ManualJudgeTiming {
+    std::vector<float> offsets;     // 所有非 Miss 的真实偏差（秒）
+    std::vector<float> goodDiffs;   // 仅 Good，用于结算的 Early/Late 计数
+    unsigned hist[MANUAL_HIST_BUCKETS] = {};  // -200ms .. +200ms
+    int earlyKind[JUDGE_COUNT] = {};
+    int lateKind[JUDGE_COUNT] = {};
+    float hp = 1.0f;                // 血条 0..=1
+    float hpAmount = 1.0f;          // 扣血倍率
+    float hpScale = 1.0f;           // 回血/扣血总体倍率
+
+    void reset() {
+        offsets.clear();
+        goodDiffs.clear();
+        for (int i = 0; i < MANUAL_HIST_BUCKETS; ++i) hist[i] = 0;
+        for (int i = 0; i < JUDGE_COUNT; ++i) {
+            earlyKind[i] = 0;
+            lateKind[i] = 0;
+        }
+        hp = 1.0f;
+        hpAmount = 1.0f;
+        hpScale = 1.0f;
+    }
+};
+
+extern ManualJudgeTiming manualJudgeTiming;
+
 struct ResultData {
-    int perfectCount = 0;
+    int perfectCount = 0;   // Perfect + Perfect+（与判定条显示口径一致）
+    int perfectPlusCount = 0;
     int goodCount = 0;
     int badCount = 0;
     int missCount = 0;
@@ -212,7 +246,12 @@ struct ResultData {
     int lateCount  = 0;
     int maxCombo = 0;
     int finalScore = 0;
+    int numOfNotes = 0;
     float accuracy = 0.0f;
+    // 计分协议口径的 RMS 偏差（秒）：含 250ms 的 Miss，自动判定记为 0。
+    float std = 0.0f;
+    // 所有有效命中的平均偏差（秒），负=偏早，正=偏晚。
+    float mean = 0.0f;
     std::string songName;
     std::string levelText;
     std::string composer;
@@ -482,7 +521,15 @@ float rpeToWorldY(float rpeY);
 // ============================================================
 
 void resetJudgeCounts();
+// 唯一判定入口：更新计数/连击/分数/偏差统计/血条。
+// recordOffset=false 用于自动判定（Drag/Flick/自动播放）等没有真实计时的情形。
+void commitJudge(JudgeType type, float offset = 0.0f, bool recordOffset = true);
+// 兼容旧调用：不带偏差的结算，等价于 commitJudge(type, 0.0f, false)。
 void addJudge(JudgeType type);
+// 与 judge.rs 的 accuracy()/score()/real_time_accuracy() 同口径。
+float manualAccuracy();
+float manualRealTimeAccuracy();
+int   manualScore(bool noComboScore = false);
 void calculateResult();
 bool isChartFinished();
 

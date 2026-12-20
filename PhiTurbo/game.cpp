@@ -91,9 +91,10 @@ int comboCount = 0;
 int score = 0;
 int maxCombo = 0;
 
-int judgeCounts[JUDGE_COUNT] = {0, 0, 0, 0};
+int judgeCounts[JUDGE_COUNT] = {};
 int earlyCount = 0;
 int lateCount  = 0;
+ManualJudgeTiming manualJudgeTiming;
 ResultData resultData;
 
 // ---- 开始界面勾选框设置 ----
@@ -137,6 +138,7 @@ static const int HIT_SOUND_VOICE_COUNT = 4096;
 static ma_sound* hitSoundVoices[3][HIT_SOUND_VOICE_COUNT] = {};
 static ma_sound extraHitSoundVoices[3][HIT_SOUND_VOICE_COUNT - 1];
 static ma_uint64 hitSoundVoiceBusyUntil[3][HIT_SOUND_VOICE_COUNT] = {};
+static int hitSoundVoiceCursor[3] = {0, 0, 0};   // 轮转起点，避免每次从头扫
 static ma_uint64 droppedHitSoundCount = 0;
 static ma_uint64 chartAudioAnchorFrame = 0;
 static double chartAudioAnchorTime = 0.0;
@@ -159,6 +161,7 @@ static void stopHitSoundVoices() {
             ma_sound_seek_to_pcm_frame(sound, 0);
             hitSoundVoiceBusyUntil[type][i] = 0;
         }
+        hitSoundVoiceCursor[type] = 0;
     }
 
     for (int i = 0; i < chartState.noteCount; ++i) {
@@ -172,12 +175,18 @@ static bool playHitSoundAtFrame(int noteType, ma_uint64 startFrame) {
     ma_sound* sound = NULL;
     int voiceIndex = -1;
 
-    for (int i = 0; i < HIT_SOUND_VOICE_COUNT; ++i) {
-        if (hitSoundVoices[type][i] != NULL &&
+    // 从上次分配位置接着找，命中空闲 voice 后游标前移一位。
+    // 池内 voice 都是同一份解码数据的副本，谁空闲谁发声，顺序无关。
+    const int start = hitSoundVoiceCursor[type];
+    for (int n = 0; n < HIT_SOUND_VOICE_COUNT; ++n) {
+        const int i = (start + n) % HIT_SOUND_VOICE_COUNT;
+        ma_sound* candidate = hitSoundVoices[type][i];
+        if (candidate != NULL &&
             currentFrame >= hitSoundVoiceBusyUntil[type][i] &&
-            !ma_sound_is_playing(hitSoundVoices[type][i])) {
-            sound = hitSoundVoices[type][i];
+            !ma_sound_is_playing(candidate)) {
+            sound = candidate;
             voiceIndex = i;
+            hitSoundVoiceCursor[type] = (i + 1) % HIT_SOUND_VOICE_COUNT;
             break;
         }
     }
@@ -762,6 +771,7 @@ bool loadChartGame(const Chart& chart) {
             notes[noteIdx].holdFinished = false;
             notes[noteIdx].manualPreJudged = false;
             notes[noteIdx].manualHoldUpTime = 0.0f;
+            notes[noteIdx].headOffset = 0.0f;
 
             notes[noteIdx].chartTime = noteTimeSec;
             notes[noteIdx].chartBeat = chart.secondsToTime(noteTimeSec).toFloat();
@@ -1091,34 +1101,121 @@ void resetJudgeCounts() {
     }
     earlyCount = 0;
     lateCount  = 0;
+    comboCount = 0;
+    maxCombo = 0;
+    score = 0;
+    manualJudgeTiming.reset();
+}
+
+// Perfect+ 与 Perfect 同权，因此结果与接入 Perfect+ 之前逐位相同。
+static int judgedPerfectCount() {
+    return judgeCounts[JUDGE_PERFECT] + judgeCounts[JUDGE_PERFECT_PLUS];
+}
+
+// 分母是谱面音符总数（不是已判定数），与 judge.rs 的 accuracy() 一致。
+float manualAccuracy() {
+    const int notes = chartState.totalNotes;
+    if (notes <= 0) return 0.0f;
+    return (judgedPerfectCount() + judgeCounts[JUDGE_GOOD] * 0.65) / (float)notes;
+}
+
+float manualRealTimeAccuracy() {
+    int counted = 0;
+    for (int i = 0; i < JUDGE_COUNT; ++i) counted += judgeCounts[i];
+    if (counted <= 0) return 1.0f;
+    return (judgedPerfectCount() + judgeCounts[JUDGE_GOOD] * 0.65) / (float)counted;
+}
+
+// score = 准确率 × 90% + 最大连击率 × 10%；全 P 直接满分。
+int manualScore(bool noComboScore) {
+    const int notes = chartState.totalNotes;
+    if (notes <= 0) return 0;
+    const double total = 1000000.0;
+    if (judgedPerfectCount() == notes) return (int)total;
+    const double acc = manualAccuracy();
+    if (noComboScore) return (int)std::lround(acc * total);
+    const double value = (0.9 * acc + (double)maxCombo / notes * 0.1) * total;
+    return (int)std::lround(value);
+}
+
+void commitJudge(JudgeType type, float offset, bool recordOffset) {
+    if (type < 0 || type >= JUDGE_COUNT) return;
+
+    judgeCounts[type]++;
+    chartState.judgedEvents++;
+
+    const bool finite = std::isfinite(offset);
+    if (finite) {
+        if (offset < 0.0f)      manualJudgeTiming.earlyKind[type]++;
+        else if (offset > 0.0f) manualJudgeTiming.lateKind[type]++;
+    }
+    // Miss 不代表击打精度，不进偏差统计；Drag/Flick/自动判定没有真实计时。
+    if (finite && recordOffset && type != JUDGE_MISS) {
+        manualJudgeTiming.offsets.push_back(offset);
+        const float width = MANUAL_HIST_MAX_MS * 2.0f / MANUAL_HIST_BUCKETS;
+        float idx = (offset * 1000.0f + MANUAL_HIST_MAX_MS) / width;
+        idx = std::max(0.0f, std::min((float)MANUAL_HIST_BUCKETS - 1.0f, idx));
+        manualJudgeTiming.hist[(int)idx]++;
+    }
+    // judge.rs 的 early/late 只统计 Good 命中。
+    if (finite && type == JUDGE_GOOD) manualJudgeTiming.goodDiffs.push_back(offset);
+
+    // 血条：大 P/Perfect 回血，Good 微增，Bad 小扣，Miss 大扣。
+    static const float HP_DELTA[JUDGE_COUNT] = {0.01f, 0.002f, -0.06f, -0.12f, 0.02f};
+    const float base = HP_DELTA[type];
+    const float delta = base * manualJudgeTiming.hpScale *
+                        (base < 0.0f ? manualJudgeTiming.hpAmount : 1.0f);
+    manualJudgeTiming.hp = std::max(0.0f, std::min(1.0f, manualJudgeTiming.hp + delta));
+
+    // Perfect / Perfect+ / Good 连击，Bad / Miss 断连。
+    if (type == JUDGE_PERFECT || type == JUDGE_PERFECT_PLUS || type == JUDGE_GOOD) {
+        comboCount++;
+        if (comboCount > maxCombo) maxCombo = comboCount;
+    } else {
+        comboCount = 0;
+    }
+
+    // 分数由判定结果推导，而不是逐音符累加，保证与 judge.rs 逐位一致。
+    score = manualScore();
 }
 
 void addJudge(JudgeType type) {
-    if (type >= 0 && type < JUDGE_COUNT) {
-        judgeCounts[type]++;
-    }
+    commitJudge(type, 0.0f, false);
 }
 
 void calculateResult() {
-    resultData.perfectCount = judgeCounts[JUDGE_PERFECT];
+    resultData.perfectCount = judgedPerfectCount();
+    resultData.perfectPlusCount = judgeCounts[JUDGE_PERFECT_PLUS];
     resultData.goodCount = judgeCounts[JUDGE_GOOD];
     resultData.badCount = judgeCounts[JUDGE_BAD];
     resultData.missCount = judgeCounts[JUDGE_MISS];
-    resultData.earlyCount = earlyCount;
-    resultData.lateCount  = lateCount;
-    resultData.maxCombo = maxCombo;
-    resultData.finalScore = score;
-
-    int totalJudged = resultData.perfectCount + resultData.goodCount +
-                       resultData.badCount + resultData.missCount;
-    if (totalJudged > 0) {
-        float weighted = resultData.perfectCount * 1.0f +
-                         resultData.goodCount * 0.8f +
-                         resultData.badCount * 0.5f;
-        resultData.accuracy = weighted / totalJudged;
-    } else {
-        resultData.accuracy = 0.0f;
+    resultData.numOfNotes = chartState.totalNotes;
+    resultData.earlyCount = 0;
+    resultData.lateCount  = 0;
+    for (float diff : manualJudgeTiming.goodDiffs) {
+        if (diff < 0.0f) resultData.earlyCount++;
+        else resultData.lateCount++;
     }
+    resultData.maxCombo = maxCombo;
+    resultData.finalScore = manualScore();
+    resultData.accuracy = manualAccuracy();
+
+    // mean = 有效命中的平均偏差；std = 含 Miss 的 RMS（计分协议口径）。
+    const size_t n = manualJudgeTiming.offsets.size();
+    double mean = 0.0;
+    if (n > 0) {
+        double sum = 0.0;
+        for (float off : manualJudgeTiming.offsets) sum += off;
+        mean = sum / n;
+    }
+    double sumSq = 0.0;
+    for (float off : manualJudgeTiming.offsets) sumSq += (double)off * off;
+    if (chartState.totalNotes > 0) {
+        sumSq += (double)judgeCounts[JUDGE_MISS] *
+                 MANUAL_MISS_TIMING_SEC * MANUAL_MISS_TIMING_SEC;
+        resultData.std = (float)std::sqrt(sumSq / chartState.totalNotes);
+    }
+    resultData.mean = (float)mean;
 
     if (chartState.chartLoaded) {
         resultData.songName = chartState.currentChart.meta.name;
@@ -1880,18 +1977,11 @@ void updateNotes(float deltaTime) {
                         n.holdStarted = true;
                         if (!n.headJudged) {
                             n.headJudged = true;
-                            comboCount++;
-                            addJudge(JUDGE_PERFECT);
-                            chartState.judgedEvents++;
-                            int points = chartState.baseScoreInt;
-                            if (chartState.remainderGiven < chartState.scoreRemainder) {
-                                points++;
-                                chartState.remainderGiven++;
-                            }
-                            score += points;
-                            if (comboCount > maxCombo) maxCombo = comboCount;
+                            // 自动播放按 judge.rs 的 auto_play_update 走 Perfect+。
+                            commitJudge(JUDGE_PERFECT_PLUS, 0.0f, false);
                         }
                         n.headPerfect = true;
+                        n.holdHeadJudge = JUDGE_PERFECT_PLUS;
                         n.dist        = 0.0f;
                         n.holdTimer   = 0.0f;
                         n.holdFxTimer = 0.0f;
@@ -1920,18 +2010,7 @@ void updateNotes(float deltaTime) {
                 if (timeRemaining <= 0.0f && !n.headJudged) {
                     n.headJudged = true;
                     n.active     = false;
-                    comboCount++;
-                    addJudge(JUDGE_PERFECT);
-                    chartState.judgedEvents++;
-                    {
-                        int points = chartState.baseScoreInt;
-                        if (chartState.remainderGiven < chartState.scoreRemainder) {
-                            points++;
-                            chartState.remainderGiven++;
-                        }
-                        score += points;
-                    }
-                    if (comboCount > maxCombo) maxCombo = comboCount;
+                    commitJudge(JUDGE_PERFECT_PLUS, 0.0f, false);
                     if (!n.hitSoundHandled) playHitSound(n.type);
                     float hitX, hitY, rotDeg;
                     getNoteHitPosition(n, n.chartTime, hitX, hitY, &rotDeg);

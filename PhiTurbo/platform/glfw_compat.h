@@ -16,6 +16,7 @@ typedef struct GLFWwindow GLFWwindow;
 // ---- 输入状态 ----
 #define GLFW_RELEASE 0
 #define GLFW_PRESS   1
+#define GLFW_REPEAT  2
 
 #define GLFW_MOUSE_BUTTON_LEFT   0
 #define GLFW_MOUSE_BUTTON_RIGHT  1
@@ -24,14 +25,16 @@ typedef struct GLFWwindow GLFWwindow;
 #define GLFW_KEY_SPACE        32
 #define GLFW_KEY_ESCAPE       256
 #define GLFW_KEY_ENTER        257
+#define GLFW_KEY_BACKSPACE    259
 #define GLFW_KEY_LEFT         263
 #define GLFW_KEY_RIGHT        262
-#define GLFW_KEY_LEFT_SHIFT   340
-#define GLFW_KEY_RIGHT_SHIFT  344
 #define GLFW_KEY_F7           298
 #define GLFW_KEY_F9           300
 #define GLFW_KEY_F10          301
 #define GLFW_KEY_F12          303
+#define GLFW_KEY_KP_ENTER     335
+#define GLFW_KEY_LEFT_SHIFT   340
+#define GLFW_KEY_RIGHT_SHIFT  344
 
 // ---- 窗口提示（移动端基本都是空操作，保留以便代码原样编译）----
 #define GLFW_STENCIL_BITS            0x0002100A
@@ -46,6 +49,8 @@ typedef struct GLFWwindow GLFWwindow;
 typedef void (*GLFWframebuffersizefun)(GLFWwindow*, int, int);
 typedef void (*GLFWcursorposfun)(GLFWwindow*, double, double);
 typedef void (*GLFWmousebuttonfun)(GLFWwindow*, int, int, int);
+typedef void (*GLFWcharfun)(GLFWwindow*, unsigned int);
+typedef void (*GLFWkeyfun)(GLFWwindow*, int, int, int, int);
 
 // ---- 生命周期 ----
 int  glfwInit(void);
@@ -74,3 +79,6 @@ int  glfwGetWindowAttrib(GLFWwindow* window, int attrib);
 void glfwSetFramebufferSizeCallback(GLFWwindow* window, GLFWframebuffersizefun cb);
 void glfwSetCursorPosCallback(GLFWwindow* window, GLFWcursorposfun cb);
 void glfwSetMouseButtonCallback(GLFWwindow* window, GLFWmousebuttonfun cb);
+// 移动端软键盘输入经 pfPollTextInput 转成这两个回调，业务代码与桌面共用
+void glfwSetCharCallback(GLFWwindow* window, GLFWcharfun cb);
+void glfwSetKeyCallback(GLFWwindow* window, GLFWkeyfun cb);

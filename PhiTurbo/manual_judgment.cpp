@@ -200,12 +200,22 @@ void getNoteHitPosition(const Note& note, float hitTime,
 						float& outX, float& outY, float* outRotationDeg);
 void updateHoldHitFx(Note& note, float deltaTime, float beatToSec);
 
-static JudgeType manualJudgeForOffset(float offset) {
-	const float absOffset = fabsf(offset);
-	if (absOffset <= MANUAL_PERFECT_WINDOW_SEC) return JUDGE_PERFECT;
-	if (absOffset <= MANUAL_GOOD_WINDOW_SEC) return JUDGE_GOOD;
-	if (absOffset <= MANUAL_BAD_WINDOW_SEC) return JUDGE_BAD;
+// 晚按补偿：只对晚按一侧放宽，早按保持对称；默认 0 与 judge.rs 一致。
+static float manualJudgeDistance(float offset) {
+	if (offset > 0.0f) return std::max(offset - MANUAL_LATE_LENIENCY_SEC, 0.0f);
+	return -offset;
+}
+
+static JudgeType manualJudgeForDistance(float d) {
+	if (d <= MANUAL_PERFECT_PLUS_WINDOW_SEC) return JUDGE_PERFECT_PLUS;
+	if (d <= MANUAL_PERFECT_WINDOW_SEC) return JUDGE_PERFECT;
+	if (d <= MANUAL_GOOD_WINDOW_SEC) return JUDGE_GOOD;
+	if (d <= MANUAL_BAD_WINDOW_SEC) return JUDGE_BAD;
 	return JUDGE_MISS;
+}
+
+static JudgeType manualJudgeForOffset(float offset) {
+	return manualJudgeForDistance(manualJudgeDistance(offset));
 }
 
 static JudgeType manualHoldJudgeForOffset(float offset) {
@@ -213,39 +223,14 @@ static JudgeType manualHoldJudgeForOffset(float offset) {
 	return (type == JUDGE_BAD) ? JUDGE_MISS : type;
 }
 
-static void awardManualJudge(JudgeType type) {
-	addJudge(type);
-	chartState.judgedEvents++;
-
-	int points = chartState.baseScoreInt;
-	if (chartState.remainderGiven < chartState.scoreRemainder) {
-		points++;
-		chartState.remainderGiven++;
-	}
-	if (type == JUDGE_PERFECT) {
-		score += points;
-	} else if (type == JUDGE_GOOD) {
-		score += points * 4 / 5;
-	} else if (type == JUDGE_BAD) {
-		score += points / 2;
-	}
-
-	if (type == JUDGE_PERFECT || type == JUDGE_GOOD) {
-		comboCount++;
-		if (comboCount > maxCombo) maxCombo = comboCount;
-	} else {
-		comboCount = 0;
-	}
+// 所有判定都走统一入口：计数 / 连击 / 分数 / 偏差统计 / 血条。
+// recordOffset 只在有真实击打计时的音符上为 true。
+static void awardManualJudge(JudgeType type, float offset = 0.0f, bool recordOffset = false) {
+	commitJudge(type, offset, recordOffset);
 }
 
 void addManualJudge(JudgeType type) {
 	awardManualJudge(type);
-}
-
-static void recordManualTiming(float offset) {
-	if (manualJudgeForOffset(offset) == JUDGE_PERFECT) return;
-	if (offset < 0.0f) earlyCount++;
-	else if (offset > 0.0f) lateCount++;
 }
 
 static void createManualHitEffect(Note& note, float hitTime) {
@@ -297,7 +282,9 @@ static bool anyTouchNear(const Note& note) {
 
 static void startManualHold(Note& note, float offset) {
 	note.headJudged = true;
-	note.headPerfect = manualJudgeForOffset(offset) == JUDGE_PERFECT;
+	note.headOffset = offset;
+	const JudgeType head = manualJudgeForOffset(offset);
+	note.headPerfect = (head == JUDGE_PERFECT || head == JUDGE_PERFECT_PLUS);
 	note.holdHeadJudge = manualHoldJudgeForOffset(offset);
 	note.judgeResult = note.holdHeadJudge;
 	note.holdStarted = true;
@@ -309,7 +296,6 @@ static void startManualHold(Note& note, float offset) {
 	note.holdFxTimer = 0.0f;
 	note.holdPulseCount = 0;
 	note.dist = 0.0f;
-	recordManualTiming(offset);
 	if (!note.hitSoundHandled) playHitSound(NOTE_TYPE_HOLD);
 	if (note.holdHeadJudge == JUDGE_GOOD) {
 		createHitEffectAt(note, (float)chartState.chartCurrentTime,
@@ -324,7 +310,7 @@ static void finishManualHold(Note& note, bool releasedTooEarly) {
 	note.judgeResult = result;
 	note.holdReleased = true;
 	note.holdFinished = true;
-	awardManualJudge(result);
+	awardManualJudge(result, note.headOffset, result != JUDGE_MISS);
 	if (result == JUDGE_MISS) {
 		note.holdMissGhost = true;
 		note.judgedVisual = false;
@@ -337,8 +323,7 @@ static void judgeManualTapOrDrag(Note& note, float hitTime) {
 	const JudgeType type = manualJudgeForOffset(offset);
 	note.headJudged = true;
 	note.judgeResult = type;
-	recordManualTiming(offset);
-	awardManualJudge(type);
+	awardManualJudge(type, offset, type != JUDGE_MISS);
 
 	if (type == JUDGE_MISS) {
 		note.judgedVisual = true;
@@ -434,22 +419,57 @@ static void judgeTapOrHoldForSlot(const TouchSlot& t) {
 		Note& note = notes[i];
 		if (note.headJudged ||
 			(note.type != NOTE_TYPE_TAP && note.type != NOTE_TYPE_HOLD)) continue;
-		const float offset = now - note.chartTime;
+		const float rawOffset = now - note.chartTime;
+		const float d = manualJudgeDistance(rawOffset);
 		const float distance = manualNoteDistance(note, t);
 		if (distance > MANUAL_X_DIFF_MAX) continue;
 		const float timeLimit = note.type == NOTE_TYPE_HOLD
 			? MANUAL_GOOD_WINDOW_SEC
 			: MANUAL_BAD_WINDOW_SEC - MANUAL_PERFECT_WINDOW_SEC *
 				std::max(distance - 0.9f, 0.0f);
-		if (fabsf(offset) > timeLimit) continue;
+		if (d > timeLimit) continue;
 
-		const float key = fabsf(offset) +
+		const float key = d +
 			std::max(distance / MANUAL_NOTE_WIDTH_RATIO_BASE - 1.0f, 0.0f) *
 				MANUAL_DISTANCE_FACTOR;
 		if (key < bestKey) {
 			bestKey = key;
 			bestNoteIndex = i;
-			bestOffset = offset;
+			bestOffset = rawOffset;
+		}
+	}
+
+	// 点击保护：默认关闭，与 config.rs 的 drag_protect / flick_protect 一致。
+	// 一次点击若落在更早（>=10ms）的 Drag/Flick 上，就消耗掉这次点击保护它：
+	// Drag 直接预判定；Flick 只是消耗点击，仍需真正的滑动才命中。
+	if (MANUAL_DRAG_PROTECT || MANUAL_FLICK_PROTECT) {
+		int protectIndex = -1;
+		float protectAbs = 0.0f;
+		for (int i = 0; i < chartState.noteCount; ++i) {
+			const Note& note = notes[i];
+			if (note.headJudged || note.manualPreJudged) continue;
+			const bool drag = note.type == NOTE_TYPE_DRAG;
+			const bool flick = note.type == NOTE_TYPE_FLICK;
+			if (!(drag || flick)) continue;
+			if (drag && !MANUAL_DRAG_PROTECT) continue;
+			if (flick && !MANUAL_FLICK_PROTECT) continue;
+			const float rawOffset = now - note.chartTime;
+			if (rawOffset >= 0.0f) continue;   // 只拦截 early 键
+			const float absOffset = -rawOffset;
+			if (manualJudgeDistance(rawOffset) > MANUAL_GOOD_WINDOW_SEC) continue;
+			if (manualNoteDistance(note, t) > MANUAL_X_DIFF_MAX) continue;
+			if (bestNoteIndex >= 0) {
+				if (bestOffset >= 0.0f) continue;
+				if (-bestOffset - absOffset + 1e-6f < MANUAL_CLICK_PROTECTION_GAP_SEC) continue;
+			}
+			if (protectIndex < 0 || absOffset > protectAbs) {
+				protectIndex = i;
+				protectAbs = absOffset;
+			}
+		}
+		if (protectIndex >= 0) {
+			if (notes[protectIndex].type == NOTE_TYPE_DRAG) notes[protectIndex].manualPreJudged = true;
+			return;
 		}
 	}
 
@@ -542,12 +562,12 @@ void updateManualJudgments(float deltaTime) {
 		for (int i = 0; i < chartState.noteCount; ++i) {
 			const Note& note = notes[i];
 			if (note.type != NOTE_TYPE_FLICK || note.headJudged || note.manualPreJudged) continue;
-			const float offset = now - note.chartTime;
-			if (fabsf(offset) > MANUAL_GOOD_WINDOW_SEC) continue;
+			const float d = manualJudgeDistance(now - note.chartTime);
+			if (d > MANUAL_GOOD_WINDOW_SEC) continue;
 
 			const float distance = manualNoteDistance(note, t);
 			if (distance > MANUAL_X_DIFF_MAX) continue;
-			const float key = fabsf(offset) + MANUAL_GOOD_WINDOW_SEC +
+			const float key = d + MANUAL_GOOD_WINDOW_SEC +
 				std::max(distance / MANUAL_NOTE_WIDTH_RATIO_BASE - 1.0f, 0.0f) *
 					MANUAL_DISTANCE_FACTOR;
 			if (key < bestFlickKey) {
@@ -606,7 +626,7 @@ void updateManualJudgments(float deltaTime) {
 			}
 			const float timeLimit = MANUAL_BAD_WINDOW_SEC - MANUAL_PERFECT_WINDOW_SEC *
 				std::max(bestDistance - 0.9f, 0.0f);
-			if (fabsf(now - note.chartTime) <= timeLimit) {
+			if (manualJudgeDistance(now - note.chartTime) <= timeLimit) {
 				note.manualPreJudged = true;
 			}
 		}
@@ -615,14 +635,14 @@ void updateManualJudgments(float deltaTime) {
 			note.manualPreJudged && now >= note.chartTime) {
 			note.headJudged = true;
 			note.active = false;
-			recordManualTiming(0.0f);
+			// 拖拽/滑动的偏移是补齐出来的合成值，按 judge.rs 不进偏差统计。
 			awardManualJudge(JUDGE_PERFECT);
 			if (!note.hitSoundHandled) playHitSound(note.type);
 			createManualHitEffect(note, note.chartTime);
 			continue;
 		}
 
-		if (now > note.chartTime + MANUAL_BAD_WINDOW_SEC) {
+		if (now > note.chartTime + MANUAL_BAD_WINDOW_SEC + MANUAL_LATE_LENIENCY_SEC) {
 			note.headJudged = true;
 			note.judgeResult = JUDGE_MISS;
 			if (note.type == NOTE_TYPE_HOLD) {

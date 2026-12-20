@@ -167,6 +167,15 @@ static inline unsigned int hashString(const char* s, size_t len) {
 #define HASH_Difficulty  0x9A50B9CC
 #define HASH_Group         0x041E065F
 #define HASH_attachUI      0x201C7B99
+
+// RPEN (RPE-Next) blockAreaList：字段与官谱不同，像素坐标 + 拍号时间
+#define HASH_blockAreaList   0x2DCC3278
+#define HASH_topRight        0xC5AF9DC7
+#define HASH_bottomLeft      0x9BB2A0D2
+#define HASH_isInvert        0xE19F11A0
+#define HASH_appearTime      0x6B11C202
+#define HASH_disappearTime   0xA0D96D10
+#define HASH_activeIntervals 0x37F6DBE8
 #define HASH_rotateWithFather 0x3D8DF97D
 #define HASH_visibleTime   0x07C82E5F
 #define HASH_hitsound      0xB263795C
@@ -1007,6 +1016,336 @@ static bool parseTimeArray(const char*& p, RPETime& out) {
 #define SKIP_TO_NEXT() do { p = skipWS(p); if (*p == ',') ++p; } while(0)
 #define SKIP_KEY_COLON() do { ++p; p = skipWS(p); if (*p == ':') ++p; p = skipWS(p); } while(0)
 
+// ============================================================
+// RPEN (RPE-Next) blockAreaList
+//   RPEN 用 RPE 像素坐标 (x:±675, y:±450) 和拍号时间，引擎 BlockArea
+//   用归一化 [0,1] 坐标和秒；这里在解析期完成换算，不新增解析器文件。
+// ============================================================
+static const float RPEN_X_HALF = 675.0f;
+static const float RPEN_Y_HALF = 450.0f;
+
+static inline float rpenXToNorm(float px) { return (px + RPEN_X_HALF) / (RPEN_X_HALF * 2.0f); }
+static inline float rpenYToNorm(float py) { return (py + RPEN_Y_HALF) / (RPEN_Y_HALF * 2.0f); }
+
+// RPE easing id -> 官方 BlockArea easing id（game.cpp evaluateOfficialEaseRaw）
+// 正弦/指数/圆形/弹力等官方集合没有一一对应，取最接近的幂次档位。
+static int rpenEasingToOfficial(int rpeEase) {
+    switch (rpeEase) {
+        case EASE_LINEAR:       return 0;
+        case EASE_IN_SINE:      return 1;
+        case EASE_OUT_SINE:     return 2;
+        case EASE_IN_OUT_SINE:  return 3;
+        case EASE_IN_QUAD:      return 1;
+        case EASE_OUT_QUAD:     return 2;
+        case EASE_IN_OUT_QUAD:  return 3;
+        case EASE_IN_CUBIC:     return 4;
+        case EASE_OUT_CUBIC:    return 5;
+        case EASE_IN_OUT_CUBIC: return 6;
+        case EASE_IN_QUART:     return 7;
+        case EASE_OUT_QUART:    return 8;
+        case EASE_IN_OUT_QUART: return 9;
+        case EASE_IN_QUINT:     return 10;
+        case EASE_OUT_QUINT:    return 11;
+        case EASE_IN_EXPO:      return 10;
+        case EASE_OUT_EXPO:     return 11;
+        case EASE_IN_CIRC:      return 10;
+        case EASE_OUT_CIRC:     return 11;
+        case EASE_IN_BACK:      return 10;
+        case EASE_OUT_BACK:     return 11;
+        case EASE_IN_ELASTIC:   return 10;
+        case EASE_OUT_ELASTIC:  return 11;
+        case EASE_IN_BOUNCE:    return 10;
+        case EASE_OUT_BOUNCE:   return 11;
+        case EASE_IN_OUT_CIRC:
+        case EASE_IN_OUT_BACK:
+        case EASE_IN_OUT_ELASTIC:
+        case EASE_IN_OUT_BOUNCE:return 12;
+        default:                return 0;
+    }
+}
+
+// RPEN 的 {x,y} 是 RPE 像素坐标，读成引擎归一化坐标
+static void parseRpenPixelCoord(const char*& p, float& outX, float& outY) {
+    p = skipWS(p);
+    if (*p != '{') return;
+    ++p;
+    float px = 0.0f, py = 0.0f;
+    while (true) {
+        p = skipWS(p);
+        if (*p == '}') { ++p; break; }
+        if (*p != '"') break;
+        const char* ks = p + 1;
+        p = skipString(p);
+        size_t kl = p - ks;
+        unsigned int h = hashString(ks, kl);
+        SKIP_KEY_COLON();
+        if (h == HASH_x) { parseFloatFast(p, px); while (*p && *p != ',' && *p != '}') ++p; }
+        else if (h == HASH_y) { parseFloatFast(p, py); while (*p && *p != ',' && *p != '}') ++p; }
+        else p = skipValue(p);
+        SKIP_TO_NEXT();
+    }
+    outX = rpenXToNorm(px);
+    outY = rpenYToNorm(py);
+}
+
+struct RpenBlockEvent {
+    RPETime startTime;
+    RPETime endTime;
+    float start = 0.0f;
+    float end = 0.0f;
+    int easing = EASE_LINEAR;
+    float anchorX = 0.5f;
+    float anchorY = 0.5f;
+};
+
+static const char* parseRpenBlockEvents(const char* p,
+                                        std::vector<RpenBlockEvent>& events,
+                                        bool withAnchor) {
+    p = skipWS(p);
+    if (*p != '[') return p;
+    ++p;
+    while (true) {
+        p = skipWS(p);
+        if (*p == ']') { ++p; break; }
+        if (*p != '{') { p = skipValue(p); SKIP_TO_NEXT(); continue; }
+        ++p;
+        RpenBlockEvent ev;
+        while (true) {
+            p = skipWS(p);
+            if (*p == '}') { ++p; break; }
+            if (*p != '"') break;
+            const char* ks = p + 1;
+            p = skipString(p);
+            size_t kl = p - ks;
+            unsigned int h = hashString(ks, kl);
+            SKIP_KEY_COLON();
+            if (h == HASH_startTime) { parseTimeArray(p, ev.startTime); }
+            else if (h == HASH_endTime) { parseTimeArray(p, ev.endTime); }
+            else if (h == HASH_start) { parseFloatFast(p, ev.start); while (*p && *p != ',' && *p != '}') ++p; }
+            else if (h == HASH_end) { parseFloatFast(p, ev.end); while (*p && *p != ',' && *p != '}') ++p; }
+            else if (h == HASH_easingType) { int v = EASE_LINEAR; parseIntFast(p, v); ev.easing = v; while (*p && *p != ',' && *p != '}') ++p; }
+            else if (withAnchor && h == HASH_anchor) { parseRpenPixelCoord(p, ev.anchorX, ev.anchorY); }
+            else p = skipValue(p);
+            SKIP_TO_NEXT();
+        }
+        events.push_back(ev);
+        p = skipWS(p);
+        if (*p == ',') ++p;
+    }
+    return p;
+}
+
+// 引擎只支持一段 Active 区间；RPEN 有多段时取最长的一段
+static const char* parseRpenActiveIntervals(const char* p, const Chart& chart,
+                                            float& outEnable, float& outDisable) {
+    p = skipWS(p);
+    if (*p != '[') return p;
+    ++p;
+    float best = -1.0f;
+    while (true) {
+        p = skipWS(p);
+        if (*p == ']') { ++p; break; }
+        if (*p != '{') { p = skipValue(p); SKIP_TO_NEXT(); continue; }
+        ++p;
+        RPETime st, et;
+        while (true) {
+            p = skipWS(p);
+            if (*p == '}') { ++p; break; }
+            if (*p != '"') break;
+            const char* ks = p + 1;
+            p = skipString(p);
+            size_t kl = p - ks;
+            unsigned int h = hashString(ks, kl);
+            SKIP_KEY_COLON();
+            if (h == HASH_startTime) { parseTimeArray(p, st); }
+            else if (h == HASH_endTime) { parseTimeArray(p, et); }
+            else p = skipValue(p);
+            SKIP_TO_NEXT();
+        }
+        float s = chart.timeToSeconds(st), e = chart.timeToSeconds(et);
+        if (e > s && e - s > best) { best = e - s; outEnable = s; outDisable = e; }
+        p = skipWS(p);
+        if (*p == ',') ++p;
+    }
+    return p;
+}
+
+struct RpenKey {
+    float time = 0.0f;
+    float value = 0.0f;
+    int easing = 0;
+    float anchorX = 0.5f;
+    float anchorY = 0.5f;
+};
+
+enum RpenValueKind { RPEN_MOVE_X, RPEN_MOVE_Y, RPEN_RAW };
+
+static void buildRpenKeyTrack(const std::vector<RpenBlockEvent>& src, const Chart& chart,
+                              RpenValueKind kind, std::vector<RpenKey>& out) {
+    for (size_t i = 0; i < src.size(); ++i) {
+        const RpenBlockEvent& ev = src[i];
+        RpenKey k0, k1;
+        k0.time = chart.timeToSeconds(ev.startTime);
+        k1.time = chart.timeToSeconds(ev.endTime);
+        switch (kind) {
+            case RPEN_MOVE_X: k0.value = rpenXToNorm(ev.start); k1.value = rpenXToNorm(ev.end); break;
+            case RPEN_MOVE_Y: k0.value = rpenYToNorm(ev.start); k1.value = rpenYToNorm(ev.end); break;
+            default:          k0.value = ev.start;               k1.value = ev.end;               break;
+        }
+        k0.easing = rpenEasingToOfficial(ev.easing);
+        k1.easing = 0;   // 段间空隙保持线性，不会继承上一段缓动
+        k0.anchorX = k1.anchorX = ev.anchorX;
+        k0.anchorY = k1.anchorY = ev.anchorY;
+        out.push_back(k0);
+        out.push_back(k1);
+    }
+    std::stable_sort(out.begin(), out.end(),
+                     [](const RpenKey& a, const RpenKey& b) { return a.time < b.time; });
+}
+
+static void mergeRpenMoveTracks(const std::vector<RpenKey>& xs,
+                                const std::vector<RpenKey>& ys,
+                                std::vector<BlockAreaMoveEvent>& out) {
+    if (xs.empty() && ys.empty()) return;
+    float cx = 0.5f, cy = 0.5f, ex = 0, ey = 0;
+    size_t ix = 0, iy = 0;
+
+    BlockAreaMoveEvent first;
+    first.time = 0.0f; first.endX = cx; first.endY = cy;
+    first.easingTypeX = ex; first.easingTypeY = ey;
+    out.push_back(first);
+
+    while (ix < xs.size() || iy < ys.size()) {
+        float t;
+        if (ix >= xs.size()) t = ys[iy].time;
+        else if (iy >= ys.size()) t = xs[ix].time;
+        else t = std::min(xs[ix].time, ys[iy].time);
+        while (ix < xs.size() && xs[ix].time <= t + 1e-6f) { cx = xs[ix].value; ex = xs[ix].easing; ++ix; }
+        while (iy < ys.size() && ys[iy].time <= t + 1e-6f) { cy = ys[iy].value; ey = ys[iy].easing; ++iy; }
+        BlockAreaMoveEvent e;
+        e.time = t; e.endX = cx; e.endY = cy;
+        e.easingTypeX = ex; e.easingTypeY = ey;
+        out.push_back(e);
+    }
+}
+
+static void mergeRpenScaleTracks(const std::vector<RpenKey>& xs,
+                                 const std::vector<RpenKey>& ys,
+                                 std::vector<BlockAreaScaleEvent>& out) {
+    if (xs.empty() && ys.empty()) return;
+    float sx = 1.0f, sy = 1.0f, ex = 0, ey = 0, ax = 0.5f, ay = 0.5f;
+    size_t ix = 0, iy = 0;
+
+    BlockAreaScaleEvent first;
+    first.time = 0.0f; first.scaleX = sx; first.scaleY = sy;
+    first.easingTypeX = ex; first.easingTypeY = ey;
+    first.anchorX = ax; first.anchorY = ay;
+    out.push_back(first);
+
+    while (ix < xs.size() || iy < ys.size()) {
+        float t;
+        if (ix >= xs.size()) t = ys[iy].time;
+        else if (iy >= ys.size()) t = xs[ix].time;
+        else t = std::min(xs[ix].time, ys[iy].time);
+        while (ix < xs.size() && xs[ix].time <= t + 1e-6f) {
+            sx = xs[ix].value; ex = xs[ix].easing; ax = xs[ix].anchorX; ay = xs[ix].anchorY; ++ix;
+        }
+        while (iy < ys.size() && ys[iy].time <= t + 1e-6f) {
+            sy = ys[iy].value; ey = ys[iy].easing; ax = ys[iy].anchorX; ay = ys[iy].anchorY; ++iy;
+        }
+        BlockAreaScaleEvent e;
+        e.time = t; e.scaleX = sx; e.scaleY = sy;
+        e.easingTypeX = ex; e.easingTypeY = ey;
+        e.anchorX = ax; e.anchorY = ay;
+        out.push_back(e);
+    }
+}
+
+static void buildRpenRotateEvents(const std::vector<RpenBlockEvent>& src, const Chart& chart,
+                                  std::vector<BlockAreaRotateEvent>& out) {
+    if (src.empty()) return;
+    BlockAreaRotateEvent first;
+    first.time = 0.0f; first.rotation = 0.0f; first.easingType = 0;
+    first.anchorX = 0.5f; first.anchorY = 0.5f;
+    out.push_back(first);
+    for (size_t i = 0; i < src.size(); ++i) {
+        const RpenBlockEvent& ev = src[i];
+        BlockAreaRotateEvent k0, k1;
+        k0.time = chart.timeToSeconds(ev.startTime);
+        k1.time = chart.timeToSeconds(ev.endTime);
+        k0.rotation = ev.start; k1.rotation = ev.end;
+        k0.easingType = rpenEasingToOfficial(ev.easing);
+        k1.easingType = 0;
+        k0.anchorX = k1.anchorX = ev.anchorX;
+        k0.anchorY = k1.anchorY = ev.anchorY;
+        out.push_back(k0);
+        out.push_back(k1);
+    }
+    std::stable_sort(out.begin(), out.end(),
+                     [](const BlockAreaRotateEvent& a, const BlockAreaRotateEvent& b) { return a.time < b.time; });
+}
+
+static const char* parseRpenBlockAreaList(const char* p, const Chart& chart,
+                                          std::vector<BlockArea>& areas) {
+    p = skipWS(p);
+    if (*p != '[') return p;
+    ++p;
+    while (true) {
+        p = skipWS(p);
+        if (*p == ']') { ++p; break; }
+        if (*p != '{') { p = skipValue(p); SKIP_TO_NEXT(); continue; }
+        ++p;
+        BlockArea area;
+        std::vector<RpenBlockEvent> mvX, mvY, rot, scX, scY;
+        while (true) {
+            p = skipWS(p);
+            if (*p == '}') { ++p; break; }
+            if (*p != '"') break;
+            const char* ks = p + 1;
+            p = skipString(p);
+            size_t kl = p - ks;
+            unsigned int h = hashString(ks, kl);
+            SKIP_KEY_COLON();
+            if (h == HASH_topRight) { parseRpenPixelCoord(p, area.topRightX, area.topRightY); }
+            else if (h == HASH_bottomLeft) { parseRpenPixelCoord(p, area.bottomLeftX, area.bottomLeftY); }
+            else if (h == HASH_appearTime) { RPETime t; parseTimeArray(p, t); area.appearTime = chart.timeToSeconds(t); }
+            else if (h == HASH_disappearTime) { RPETime t; parseTimeArray(p, t); area.disappearTime = chart.timeToSeconds(t); }
+            else if (h == HASH_isInvert) {
+                if (strncmp(p, "true", 4) == 0) area.isSubtract = true;
+                else if (strncmp(p, "false", 5) == 0) area.isSubtract = false;
+                else { int v = 0; if (parseIntFast(p, v)) area.isSubtract = (v != 0); }
+                while (*p && *p != ',' && *p != '}') ++p;
+            }
+            else if (h == HASH_activeIntervals) { p = parseRpenActiveIntervals(p, chart, area.enableTime, area.disableTime); }
+            else if (h == HASH_moveXEvents) { p = parseRpenBlockEvents(p, mvX, false); }
+            else if (h == HASH_moveYEvents) { p = parseRpenBlockEvents(p, mvY, false); }
+            else if (h == HASH_rotateEvents) { p = parseRpenBlockEvents(p, rot, true); }
+            else if (h == HASH_scaleXEvents) { p = parseRpenBlockEvents(p, scX, true); }
+            else if (h == HASH_scaleYEvents) { p = parseRpenBlockEvents(p, scY, true); }
+            else p = skipValue(p);
+            SKIP_TO_NEXT();
+        }
+        if (area.enableTime == 0.0f && area.disableTime == 0.0f) {
+            area.enableTime = area.appearTime;
+            area.disableTime = area.appearTime;
+        }
+        std::vector<RpenKey> kx, ky;
+        buildRpenKeyTrack(mvX, chart, RPEN_MOVE_X, kx);
+        buildRpenKeyTrack(mvY, chart, RPEN_MOVE_Y, ky);
+        mergeRpenMoveTracks(kx, ky, area.moveEvents);
+        buildRpenRotateEvents(rot, chart, area.rotateEvents);
+        kx.clear(); ky.clear();
+        buildRpenKeyTrack(scX, chart, RPEN_RAW, kx);
+        buildRpenKeyTrack(scY, chart, RPEN_RAW, ky);
+        mergeRpenScaleTracks(kx, ky, area.scaleEvents);
+        areas.push_back(std::move(area));
+        p = skipWS(p);
+        if (*p == ',') ++p;
+    }
+    return p;
+}
+
+
 // 快速字符串比较（不分配内存）
 static inline bool keyEquals(const char* keyStart, size_t keyLen, unsigned int hash) {
     return hash == hashString(keyStart, keyLen);
@@ -1632,9 +1971,15 @@ bool parseChartFromString(const std::string& jsonStr, Chart& outChart) {
                 CHART_LOG_ERR("[ChartParser] ERROR: judgeLineList not array" << std::endl);
                 return false;
             }
+        }
+        else if (h == HASH_blockAreaList) {
+            p = parseRpenBlockAreaList(p, outChart, outChart.blockAreas);
+            CHART_LOG_INFO("[ChartParser] Parsed RPEN blockAreaList: "
+                           << outChart.blockAreas.size() << " areas" << std::endl);
         } else {
             std::string key(keyStart, keyLen);
-            if (key != "formatVersion" && key != "offset" && key != "judgeLineGroup") {
+            if (key != "formatVersion" && key != "offset" && key != "judgeLineGroup" &&
+                key != "effects" && key != "rpeNextEditTime" && key != "noiseAreaLayers") {
                 CHART_LOG_ERR("[ChartParser] WARN: Unrecognized key: "
                               << key << std::endl);
             }

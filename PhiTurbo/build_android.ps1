@@ -1,13 +1,19 @@
-# Android build script: NDK -> libphiturbo.so -> javac/d8 -> aapt2 -> zipalign -> apksigner
+﻿# Android build script: NDK -> libphiturbo.so -> javac/d8 -> aapt2 -> zipalign -> apksigner
 # Usage: powershell -ExecutionPolicy Bypass -File build_android.ps1 [-Abi arm64-v8a]
 
 param(
     [string]$Abi = "arm64-v8a",
-    [string]$ApiLevel = "24"
+    [string]$ApiLevel = ""
 )
 
 $ErrorActionPreference = "Continue"
 $root = $PSScriptRoot
+
+# armeabi-v7a 用 API 21（覆盖更多 32 位老设备），其余 ABI 维持 24
+if (-not $ApiLevel) {
+    $ApiLevel = if ($Abi -eq "armeabi-v7a") { "21" } else { "24" }
+}
+Write-Host "ABI / API  : $Abi / $ApiLevel"
 
 # ---------------- locate SDK / NDK / tools ----------------
 $sdkCandidates = @(

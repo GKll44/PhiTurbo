@@ -1212,6 +1212,12 @@ static bool looksLikeOfficialFormat(const std::string& s) {
     return po < pr;
 }
 
+// RPEN (RPE-Next) 没有独立后缀，仍装在 .pez 里；用其特有字段识别，
+// 解析仍走 RPE 的 parseChartFromString（其中已处理 RPEN 版 blockAreaList）。
+static bool looksLikeRpenFormat(const std::string& s) {
+    return s.find("\"rpeNextEditTime\"") != std::string::npos;
+}
+
 // PE 老格式是逐行空白分隔的指令文本，首个非空白字符既不是 '{' 也不是 '['
 static bool looksLikePecFormat(const std::string& s) {
     size_t i = 0;
@@ -1232,6 +1238,10 @@ bool parseChartAutoFromString(const std::string& text, Chart& outChart) {
     if (looksLikeOfficialFormat(text)) {
         std::cerr << "[ChartParser] Detected OFFICIAL format" << std::endl;
         return parseOfficialChartFromString(text, outChart);
+    }
+    if (looksLikeRpenFormat(text)) {
+        std::cerr << "[ChartParser] Detected RPEN (RPE-Next) format" << std::endl;
+        return parseChartFromString(text, outChart);
     }
     std::cerr << "[ChartParser] Detected RPE format" << std::endl;
     return parseChartFromString(text, outChart);

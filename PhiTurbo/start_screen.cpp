@@ -833,6 +833,9 @@ void startScreenPlayerKey(int key, int action) {
 
 bool startScreenPlayerTextFocused() { return s_editField != FIELD_NONE; }
 void startScreenPlayerBlurText()   { playerCommitEdit(); }
+std::string startScreenPlayerEditText() {
+    return s_editField == FIELD_NONE ? std::string() : s_editBuf;
+}
 
 
 // ============================================================

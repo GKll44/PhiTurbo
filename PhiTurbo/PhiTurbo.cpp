@@ -815,8 +815,7 @@ void cursorPositionCallback(GLFWwindow* window, double x, double y) {
 #endif
 }
 
-// 开始界面玩家名输入：移动端兼容层没有 char/key 回调，只有桌面接
-#if !PHI_PLATFORM_MOBILE
+// 开始界面玩家名输入：桌面是真实键盘回调，移动端由软键盘桥接层转成同样的回调
 void charCallback(GLFWwindow* window, unsigned int codepoint) {
     (void)window;
     // 预览页保持的是同一个开始界面，输入框同样可编辑
@@ -831,7 +830,6 @@ void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
     if (gameState == STATE_START_SCREEN || gameState == STATE_CHART_PREVIEW)
         startScreenPlayerKey(key, action);
 }
-#endif
 
 void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods) {
     (void)mods;
@@ -1038,7 +1036,7 @@ void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods) {
         if (inX && my >= fileBtnY && my <= fileBtnY + btnH) {
             if (beginPick(PP_CHART_FILE)) return;
             std::string selectedFile = openFileDialog(
-                "Select Chart File (PEZ / ZIP / PEC / JSON)",
+                "Select Chart File (PEZ / RPEN / ZIP / PEC / JSON)",
                 "Chart Files\0*.pez;*.zip;*.pec;*.json\0All Files\0*.*\0\0"
             );
 
@@ -1173,6 +1171,23 @@ static void processPointerEvents() {
 }
 
 // ============================================================
+// 移动端软键盘：编辑框获得/失去焦点时开关输入法，每帧取回文本变化。
+// 桌面两个 pf 函数都是空实现，因此这里可以不加平台分支直接调用。
+// ============================================================
+static void pollTextInput() {
+#if PHI_PLATFORM_MOBILE
+    static bool wasFocused = false;
+    const bool focused = startScreenPlayerTextFocused();
+    if (focused != wasFocused) {
+        if (focused) pfShowTextInput(true, startScreenPlayerEditText().c_str());
+        else         pfShowTextInput(false, nullptr);
+        wasFocused = focused;
+    }
+#endif
+    pfPollTextInput();
+}
+
+// ============================================================
 // 主函数
 // ============================================================
 
@@ -1226,10 +1241,8 @@ int phiMain() {
     glfwSetFramebufferSizeCallback(window, framebufferSizeCallback);
     glfwSetCursorPosCallback(window, cursorPositionCallback);
     glfwSetMouseButtonCallback(window, mouseButtonCallback);
-#if !PHI_PLATFORM_MOBILE
     glfwSetCharCallback(window, charCallback);   // 开始界面玩家名输入
     glfwSetKeyCallback(window, keyCallback);
-#endif
 
 #if !PHI_GL_ES
     if (gladLoadGLLoader((GLADloadproc)glfwGetProcAddress) == 0) {
@@ -1353,6 +1366,8 @@ int phiMain() {
         processPointerEvents();
         // 异步选择结果次之：选择器关掉后要尽快把谱面接上
         pollPendingPick();
+        // 软键盘输入再次之：文本变化要同一帧进编辑缓冲
+        pollTextInput();
 
         // 移动端被文件选择器 / 其它 Activity 遮挡时 EGL 表面会被销毁，
         // 这时候继续发 GL 命令属于未定义行为，只泵事件、跳过绘制
@@ -1612,17 +1627,9 @@ int phiMain() {
                             } else if (n.chartTime <= chartState.chartCurrentTime) {
                                 if (!n.headJudged) {
                                     n.headJudged = true;
-                                    comboCount++;
-                                    addJudge(JUDGE_PERFECT);
-                                    chartState.judgedEvents++;
-                                    int points = chartState.baseScoreInt;
-                                    if (chartState.remainderGiven < chartState.scoreRemainder) {
-                                        points++;
-                                        chartState.remainderGiven++;
-                                    }
-                                    score += points;
-                                    if (comboCount > maxCombo) maxCombo = comboCount;
+                                    commitJudge(JUDGE_PERFECT_PLUS, 0.0f, false);
                                 }
+                                n.holdHeadJudge = JUDGE_PERFECT_PLUS;
                                 if (holdEndTime - HOLD_TAIL_GRACE <= chartState.chartCurrentTime) {
                                     n.holdStarted = true;
                                     n.holdReleased = true;
@@ -1669,16 +1676,7 @@ int phiMain() {
 					            n.headJudged = true;
 					            n.active     = false;
 					
-					            comboCount++;
-					            addJudge(JUDGE_PERFECT);
-					            chartState.judgedEvents++;
-					            int points = chartState.baseScoreInt;
-					            if (chartState.remainderGiven < chartState.scoreRemainder) {
-					                points++;
-					                chartState.remainderGiven++;
-					            }
-					            score += points;
-					            if (comboCount > maxCombo) maxCombo = comboCount;
+					            commitJudge(JUDGE_PERFECT_PLUS, 0.0f, false);
 					        }
 					    }
                         resetNoteActivation();

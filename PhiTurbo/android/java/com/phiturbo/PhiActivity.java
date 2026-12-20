@@ -10,15 +10,28 @@
 package com.phiturbo;
 
 import android.app.NativeActivity;
+import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.text.TextWatcher;
 import android.util.Log;
+import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.TextView;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -138,6 +151,98 @@ public class PhiActivity extends NativeActivity {
             return "@cancel";
         }
         return "@cancel";
+    }
+
+    // ------------------------------------------------------------
+    // 软键盘输入（NativeActivity 没有视图层，临时挂一个隐形 EditText）
+    //   C++ 侧 pfShowTextInput / pfPollTextInput 经 JNI 调用下面三个方法，
+    //   文本变化再转成 GLFW char/key 回调送进游戏原有的编辑缓冲。
+    // ------------------------------------------------------------
+
+    private static EditText sTextEdit;
+    private static volatile String sTextPoll = "@idle";
+
+    private static void hideTextInputView(PhiActivity act) {
+        if (sTextEdit == null) return;
+        final EditText edit = sTextEdit;
+        sTextEdit = null;
+        InputMethodManager imm = (InputMethodManager) act.getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(edit.getWindowToken(), 0);
+        ViewGroup parent = (ViewGroup) edit.getParent();
+        if (parent != null) parent.removeView(edit);
+    }
+
+    /** C++ 侧调用：显示软键盘，initial 为编辑框初值 */
+    public static String showTextInput(final String initial) {
+        final PhiActivity act = sInstance;
+        if (act == null) return "";
+        final String seed = initial == null ? "" : initial;
+        act.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                hideTextInputView(act);
+                sTextPoll = "@idle";
+
+                EditText edit = new EditText(act);
+                edit.setBackgroundColor(Color.TRANSPARENT);
+                edit.setTextColor(Color.TRANSPARENT);
+                edit.setCursorVisible(false);
+                edit.setSingleLine(true);
+                edit.setFilters(new InputFilter[] { new InputFilter.LengthFilter(72) });
+                edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+                edit.setImeOptions(EditorInfo.IME_ACTION_DONE);
+                edit.setText(seed);   // 先填初值再加 TextWatcher，避免回显
+                edit.setSelection(edit.getText().length());
+
+                edit.addTextChangedListener(new TextWatcher() {
+                    @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                    @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                    @Override public void afterTextChanged(Editable s) {
+                        sTextPoll = "@text:" + s.toString();
+                    }
+                });
+                edit.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+                    @Override
+                    public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                        if (actionId == EditorInfo.IME_ACTION_DONE) {
+                            sTextPoll = "@done:" + v.getText().toString();
+                            hideTextInputView(act);
+                            return true;
+                        }
+                        return false;
+                    }
+                });
+
+                // 1x1 透明视图即可唤出键盘；游戏自己绘制真正可见的输入框与光标
+                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(1, 1);
+                ViewGroup decor = (ViewGroup) act.getWindow().getDecorView();
+                decor.addView(edit, lp);
+                sTextEdit = edit;
+                edit.requestFocus();
+                InputMethodManager imm = (InputMethodManager) act.getSystemService(
+                        Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
+        return "1";
+    }
+
+    /** C++ 侧调用：收起键盘并移除隐形输入框（参数仅用于对齐 JNI 签名） */
+    public static String hideTextInput(String ignored) {
+        final PhiActivity act = sInstance;
+        if (act == null) return "";
+        act.runOnUiThread(new Runnable() {
+            @Override
+            public void run() { hideTextInputView(act); }
+        });
+        return "1";
+    }
+
+    /** C++ 侧每帧轮询：@idle / @text:xxx / @done:xxx（参数仅用于对齐 JNI 签名） */
+    public static String pollTextInput(String ignored) {
+        String r = sTextPoll;
+        if (r == null || !r.startsWith("@done")) sTextPoll = "@idle";
+        return r == null ? "@idle" : r;
     }
 
     /** C++ 侧调用：返回本应用 APK 的绝对路径（参数仅为对齐 JNI (String)->String 签名） */

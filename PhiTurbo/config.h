@@ -64,8 +64,8 @@ const int NOTE_TYPE_FLICK = 3;
 const int NOTE_TYPE_HOLD  = 4;
 
 // ---- Note 尺寸 ----
-const float NOTE_WIDTH_PX   = 130.0f;
-const float NOTE_HEIGHT_PX  = 10.0f;
+const float NOTE_WIDTH_PX   = 100.0f;
+const float NOTE_HEIGHT_PX  = 7.0f;
 const float NOTE_SPEED_PPS  = 300.0f;
 const float NOTE_ALPHA      = 0.85f;
 
@@ -80,7 +80,7 @@ const int   FX_COLS         = 6;
 const int   FX_ROWS         = 5;
 const int   FX_FRAMES       = 30;
 const float FX_DURATION     = 0.5f;
-const float FX_SIZE_PX      = 190.0f;
+const float FX_SIZE_PX      = 140.0f;
 
 // ---- extra.json 全屏特效 ----
 static const bool EXTRA_EFFECTS_ENABLED = true;
@@ -95,12 +95,12 @@ const int   PARTICLES_PER_HIT       = 4; // 粒子爆出来的数量
 const float PARTICLE_LIFE           = 0.5f;
 const float PARTICLE_FADE_START     = 0.3f;
 const float PARTICLE_FADE_DURATION  = 0.2f;
-const float PARTICLE_MIN_SIZE_PX    = 14.0f;
-const float PARTICLE_MAX_SIZE_PX    = 18.0f;
+const float PARTICLE_MIN_SIZE_PX    = 11.0f;
+const float PARTICLE_MAX_SIZE_PX    = 13.0f;
 const float PARTICLE_SPEED_MIN_PPS  = 100.0f;
-const float PARTICLE_SPEED_MAX_PPS  = 600.0f;
+const float PARTICLE_SPEED_MAX_PPS  = 350.0f;
 
-const float PARTICLES_INNER_RADIUS  = 50.0f;
+const float PARTICLES_INNER_RADIUS  = 40.0f;
 
 // ---- 暂停 ----
 // 双击暂停的时间窗
@@ -160,12 +160,31 @@ const int   MAX_UPDATES_PER_FRAME = 10;
 const float RPE_PIXEL_SCALE = 675.0f;
 const float RPE_SPEED_BASE = 80.0f;
 const float NOTE_JUDGEMENT_LOOKAHEAD_SEC = 0.5f;
+// ---- 判定窗口（与 prpr/src/judge.rs 的 LIMIT_* 保持一致）----
+// Perfect+（大 P）：比 Perfect 更严格，但只作为 Perfect 的子分类，
+// 不参与准确率/分数口径的额外加权（与 Perfect 同权）。
+const float MANUAL_PERFECT_PLUS_WINDOW_SEC = 0.016f;
 const float MANUAL_PERFECT_WINDOW_SEC = 0.08f;
 const float MANUAL_GOOD_WINDOW_SEC = 0.16f;
-const float MANUAL_BAD_WINDOW_SEC = 0.18f;
+const float MANUAL_BAD_WINDOW_SEC = 0.22f;
 const float MANUAL_X_DIFF_MAX = 0.21f / (16.0f / 9.0f) * 2.0f;
 const float MANUAL_NOTE_WIDTH_RATIO_BASE = 0.13175016f;
 const float MANUAL_DISTANCE_FACTOR = 0.2f;
+
+// 晚按补偿（秒）：只对晚按一侧放宽；默认 0 = 与早按完全对称。
+const float MANUAL_LATE_LENIENCY_SEC = 0.0f;
+// 黄/红键保护：点击是否拦截"更早且至少近 10ms"的 Drag / Flick。
+// 官方默认关闭，与 config.rs 的 drag_protect / flick_protect 一致。
+const bool  MANUAL_DRAG_PROTECT  = false;
+const bool  MANUAL_FLICK_PROTECT = false;
+const float MANUAL_CLICK_PROTECTION_GAP_SEC = 0.01f;
+
+// 结算时序统计：偏差分布图与最近命中队列。
+const int   MANUAL_HIST_BUCKETS = 21;
+const float MANUAL_HIST_MAX_MS  = 200.0f;
+const int   MANUAL_MAX_RECENT_HITS = 24;
+// 计分协议约定：Miss 按 250ms 的偏差计入 RMS；自动判定的 Drag/Flick 偏差为 0。
+const float MANUAL_MISS_TIMING_SEC = 0.25f;
 
 // ---- 判定后视觉 ----
 const float JUDGE_FADE_DURATION_SEC = 0.15f;   // miss/bad 淡出时长

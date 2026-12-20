@@ -2,8 +2,13 @@
 set -euo pipefail
 
 ABI="${1:-arm64-v8a}"
-API="${2:-24}"
+API="${2:-}"
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+
+# armeabi-v7a 用 API 21（覆盖更多 32 位老设备），其余 ABI 维持 24
+if [ -z "$API" ]; then
+    if [ "$ABI" = "armeabi-v7a" ]; then API=21; else API=24; fi
+fi
 
 w() {
     if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi

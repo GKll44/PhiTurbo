@@ -80,8 +80,9 @@ enum StartPlayerHit {
     START_PLAYER_AVATAR      // 点了头像 → 调用方弹选图框
 };
 StartPlayerHit startScreenPlayerPress(double mx, double my);
-void startScreenPlayerChar(unsigned int codepoint);   // 桌面 char 回调转发
-void startScreenPlayerKey(int key, int action);       // 桌面 key 回调转发（退格 / 回车）
+void startScreenPlayerChar(unsigned int codepoint);   // 键盘 char 回调转发
+void startScreenPlayerKey(int key, int action);       // 键盘 key 回调转发（退格 / 回车）
+std::string startScreenPlayerEditText();              // 当前编辑缓冲（移动端输入法初值）
 bool startScreenPlayerTextFocused();
 void startScreenPlayerBlurText();
 
