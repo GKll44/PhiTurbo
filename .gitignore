@@ -64,6 +64,7 @@ x86/
 **/build/*.apk
 **/build/*.idsig
 **/build/*.log
+**/build/
 
 **/build/shots/
 **/build/*.pez
