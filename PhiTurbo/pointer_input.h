@@ -6,8 +6,8 @@
 // 桌面：左键 / 右键 / 中键 → 3 个独立指针（各有自己的坐标）
 // Android / iOS：每根手指 → 一个指针，id 用系统给的稳定 pointerId
 //
-// 事件先入队、由游戏主循环统一消费，避免在输入回调里直接跑判定：
-// 回调里做的事越少，native_app_glue 越快 finishInputEvent。
+// 事件先入队、由主循环统一消费，不在输入回调里跑判定：
+// 回调里做得越少，native_app_glue 越快 finishInputEvent。
 // 坐标统一为「窗口像素、左上角为原点」。
 // ============================================================
 
@@ -43,7 +43,7 @@ void pfResetPointers();
 #if !PHI_PLATFORM_MOBILE
 // 桌面专用：把 GLFW 鼠标事件翻译成多指针。
 // 每个按键记住自己的按下位置；移动时所有按住的指针一起更新
-// （一只鼠标只有一个光标，这是能做到的最合理映射）。
+// （一只鼠标只有一个光标，只能这样映射）。
 void pfGlfwMouseButton(int button, int action, double x, double y);
 void pfGlfwCursorPos(double x, double y);
 #endif

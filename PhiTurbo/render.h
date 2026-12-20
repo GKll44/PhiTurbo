@@ -31,7 +31,7 @@ void getNoteTextureSize(int type, bool isMulti, int* outW, int* outH);
 bool initNoteTextureAtlas();
 void cleanupNoteTextureAtlas();
 
-// 资源包贴图：启动时加载 / 切换资源包后重载（会先删掉旧贴图与图集）
+// 资源包贴图：启动时加载 / 切换后重载（先删旧贴图与图集）
 void loadResourcePackTextures();
 void reloadResourcePackTextures();
 void cleanupResourcePackTextures();
@@ -134,7 +134,7 @@ void renderNotes();
 void renderHitEffects();
 void cleanupHitEffects();
 
-void renderTextEvents();  // 在 renderHitEffects() 声明附近添加
+void renderTextEvents();
 
 // ============================================================
 // 辅助函数
@@ -146,8 +146,7 @@ void initHitEffects(int reserveCount = 64);
 void clearHitEffects();
 void intToString(int value, char* out, int maxLen);
 
-// 噪域（BlockArea）渲染：实现已拆到 block_area_render.cpp。
-// 这里包含其头文件，调用方（PhiTurbo.cpp）继续 include render.h 即可。
+// 噪域（BlockArea）渲染实现已拆到 block_area_render.cpp，这里包含其头文件。
 #include "block_area_render.h"
 
 // extra.json 全屏特效

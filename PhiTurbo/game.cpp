@@ -75,8 +75,8 @@ bool bgmSoundInitialized = false;
 ma_sound tapSound;
 ma_sound dragSound;
 ma_sound flickSound;
-ma_sound pauseSound;    // 新增
-ma_sound endingSound;   // 新增
+ma_sound pauseSound;
+ma_sound endingSound;
 bool endingSoundInitialized = false;
 
 float pauseOverlayAlpha = 0.0f;

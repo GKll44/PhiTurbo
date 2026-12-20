@@ -161,8 +161,7 @@ const float RPE_PIXEL_SCALE = 675.0f;
 const float RPE_SPEED_BASE = 80.0f;
 const float NOTE_JUDGEMENT_LOOKAHEAD_SEC = 0.5f;
 // ---- 判定窗口（与 prpr/src/judge.rs 的 LIMIT_* 保持一致）----
-// Perfect+（大 P）：比 Perfect 更严格，但只作为 Perfect 的子分类，
-// 不参与准确率/分数口径的额外加权（与 Perfect 同权）。
+// Perfect+ 比 Perfect 严格，但不额外加权，计分/准确率与 Perfect 同权。
 const float MANUAL_PERFECT_PLUS_WINDOW_SEC = 0.016f;
 const float MANUAL_PERFECT_WINDOW_SEC = 0.08f;
 const float MANUAL_GOOD_WINDOW_SEC = 0.16f;

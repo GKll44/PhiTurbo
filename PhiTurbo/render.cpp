@@ -78,7 +78,7 @@ static FontAtlas fontAtlas24;
 static FontAtlas fontAtlas64;
 static FontAtlas fontAtlas20;
 static FontAtlas fontAtlas28;
-static std::map<int, FontAtlas> s_dynamicAsciiAtlases;   // 新增
+static std::map<int, FontAtlas> s_dynamicAsciiAtlases;
 
 static unsigned char* fontTTFData = NULL;
 static int fontTTFSize = 0;

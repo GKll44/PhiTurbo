@@ -37,8 +37,7 @@ enum JudgeType {
     JUDGE_GOOD,
     JUDGE_BAD,
     JUDGE_MISS,
-    // Perfect+（大 P）：比 Perfect 更严格，计分/准确率与 Perfect 同权。
-    // 追加在末尾，保持既有 0..=3 的下标语义不变。
+    // Perfect+ 比 Perfect 严格，计分/准确率同权；加在末尾以保留 0..=3 下标
     JUDGE_PERFECT_PLUS,
     JUDGE_COUNT
 };
@@ -59,11 +58,11 @@ struct Note {
     bool  holdStarted;
     bool  holdReleased;
     float holdFxTimer;
-    int   holdPulseCount;      // hold 中段脉冲计数（用于精确定位特效锚点）
+    int   holdPulseCount;      // hold 中段脉冲计数，用于定位特效锚点
     bool  headJudged;
     bool  isMulti;
     bool  headPerfect;
-    // hold 头判按下时的真实偏移（秒），按住结束后随结果一起提交。
+    // hold 头判按下时的真实偏移（秒），松开后随结果提交
     float headOffset = 0.0f;
     JudgeType holdHeadJudge;
     bool  holdFinished;
@@ -111,7 +110,7 @@ struct Particle {
 struct HitEffect {
     bool   active = false;
     bool   particlesActive = false;
-    float  startTime = 0.0f;      // 语义 = chartCurrentTime 域下的"音符命中时刻"
+    float  startTime = 0.0f;      // chartCurrentTime 域下的音符命中时刻
     float  particleElapsed = 0.0f;
     int    frame = 0;
     float  x = 0.0f, y = 0.0f;
@@ -266,7 +265,7 @@ extern int windowWidth;
 extern int windowHeight;
 
 extern float orthoLeft, orthoRight, orthoBottom, orthoTop;
-// 曲绘专用：整窗的水平范围，演奏区被宽高比上限收窄时它不变
+// 曲绘专用：整窗水平范围，演奏区被宽高比收窄时不变
 extern float orthoLeftFull, orthoRightFull;
 // 演奏区在窗口里的像素矩形，左右黑条就在它两侧
 extern int playfieldViewportX, playfieldViewportW;
@@ -320,8 +319,8 @@ extern bool bgmSoundInitialized;
 extern ma_sound tapSound;
 extern ma_sound dragSound;
 extern ma_sound flickSound;
-extern ma_sound pauseSound;    // 新增
-extern ma_sound endingSound;   // 新增
+extern ma_sound pauseSound;
+extern ma_sound endingSound;
 extern bool endingSoundInitialized;
 
 extern GLuint fontTexture;
@@ -387,14 +386,12 @@ extern int bgTextureH;
 
 float pxToWorldX(float px);
 float pxToWorldY(float px);
-// Note 自适应尺寸：以"当前演奏区实际世界宽"为基准，而不是固定的 WORLD_WIDTH
-// 或 windowWidth。参考分辨率（800x600）下与旧值完全一致，宽高用同一比例，
-// 竖屏 / 超宽屏上音符相对演奏区的占比恒定，判定与渲染共用这两个 helper。
+// Note 尺寸以演奏区实际世界宽为基准（非固定 WORLD_WIDTH / windowWidth）：
+// 参考分辨率下与旧值一致，竖屏/超宽屏占比恒定；判定与渲染共用这两个 helper。
 float noteHalfWidthWorld();
 float noteHalfHeightWorld();
-// 打击特效 / 粒子自适应尺寸：与 Note 一样以演奏区真实世界宽为唯一基准。
-// 返回 (orthoRight - orthoLeft) / WORLD_WIDTH，参考分辨率（800x600）下 = 1.0，
-// 与旧的高度基准实现逐位一致；竖屏演奏区变窄时特效与粒子按同一比例缩小。
+// 特效 / 粒子尺寸基准同 Note（演奏区真实世界宽）：
+// 返回 (orthoRight - orthoLeft) / WORLD_WIDTH，参考分辨率下 = 1.0，竖屏按比例缩小。
 float hitFxWorldScale();
 float ppsToWorldSpeedY(float pps);
 float randomFloat(float min, float max);
@@ -433,7 +430,7 @@ struct BlockTouchPoint {
     float scale = 0.0f;          // 0→1 出现 / 消失缩放（官方 0.1s Show/Hide）
 };
 
-// 当前帧被噪域挡住的触点（含松开后渐隐的槽位），供 Active 层 hover 特效使用
+// 当前帧被噪域挡住的触点（含渐隐槽位），供 Active 层 hover 特效用
 const std::vector<BlockTouchPoint>& getBlockTouchPoints();
 // 当前是否有生效的被挡触点（供 BGM 低通滤波使用，不含渐隐槽位）
 bool hasActiveBlockedTouch();
@@ -455,7 +452,7 @@ extern bool apFcIndicator;
 extern bool doubleHint;
 
 // ============================================================
-// 玩家信息（名字 / 课堂模式等级 / RKS / 头像；由开始界面的玩家信息面板写入）
+// 玩家信息（名字 / 等级 / RKS / 头像），由开始界面写入
 // ============================================================
 //   classModeLevel：0 = 关闭，最多两位数 1..99
 //   playerRks     ：0 .. 16.0
@@ -467,7 +464,7 @@ extern GLuint      playerAvatarTexture;
 extern int         playerAvatarW;
 extern int         playerAvatarH;
 
-// 换头像：加载成功才替换旧贴图，失败保持原样并返回 false
+// 换头像：成功才替换贴图，失败保持原样并返回 false
 bool setPlayerAvatar(const std::string& path);
 
 // ============================================================
@@ -481,7 +478,7 @@ void updateNotes(float deltaTime);
 void updateActiveNotePositions();
 void setManualCursorPosition(float screenX, float screenYFromTop);
 void setManualInputDown(bool down);
-// 多指判定：每个平台指针独立占一个槽位，id 由 platform 层给
+// 多指判定：每个指针独立占一个槽位，id 由 platform 层给
 void setManualPointerDown(int pointerId, float screenX, float screenYFromTop);
 void setManualPointerMove(int pointerId, float screenX, float screenYFromTop);
 void setManualPointerUp(int pointerId);
@@ -492,15 +489,14 @@ void getNoteHitPosition(const Note& note, float hitTime,
                         float& outX, float& outY, float* outRotationDeg = nullptr);
 void updateHoldHitFx(Note& note, float deltaTime, float beatToSec);
 
-// hitTime < 0 时回退到 chartCurrentTime（用于无谱面 fallback 分支）
-// rotationRad 只在资源包 hitFxRotate 开启时参与绘制
+// hitTime < 0 回退到 chartCurrentTime；rotationRad 仅在 hitFxRotate 开启时绘制
 void createHitEffect(float x, float y,
                      float r = 1.0f, float g = 0.9255f, float b = 0.6235f,
                      float hitTime = -1.0f, float rotationRad = 0.0f);
 void updateHitEffects(float deltaTime);
 void resetHitEffectTracking(int slotCount);
 
-// 切换资源包后重载打击音 / 结算音乐（会重建全部 hit-sound voice）
+// 切换资源包后重载打击音 / 结算音乐
 void reloadResourcePackSounds();
 
 // ============================================================
@@ -521,10 +517,10 @@ float rpeToWorldY(float rpeY);
 // ============================================================
 
 void resetJudgeCounts();
-// 唯一判定入口：更新计数/连击/分数/偏差统计/血条。
-// recordOffset=false 用于自动判定（Drag/Flick/自动播放）等没有真实计时的情形。
+// 唯一判定入口：更新计数/连击/分数/偏差/血条。
+// recordOffset=false 用于无真实计时的自动判定（Drag/Flick/自动播放）。
 void commitJudge(JudgeType type, float offset = 0.0f, bool recordOffset = true);
-// 兼容旧调用：不带偏差的结算，等价于 commitJudge(type, 0.0f, false)。
+// 兼容旧调用：等价 commitJudge(type, 0.0f, false)。
 void addJudge(JudgeType type);
 // 与 judge.rs 的 accuracy()/score()/real_time_accuracy() 同口径。
 float manualAccuracy();
