@@ -1086,7 +1086,9 @@ static void ensureBlockFrame() {
     blockFrameBounds(s_blkFrame, s_blkFrame.bounds);
 }
 
-// Disabled 层：官方在判定线/音符之前画（Background 层）
+// Disabled 层：与 Active 层一起，在游戏 UI 之后、global 特效之前绘制。
+// RPE Next 的渲染顺序是「音符与判定线 → 第一层 shader → UI → 噪域 → 第二层 shader」；
+// 若放在判定线之前，zOrder 为负的大面积黑线会把 Disabled 噪域整块盖住。
 void renderBlockAreasDisabled() {
     s_blkClock = glfwGetTime();
     if (chartState.blockAreaStates.empty() ||

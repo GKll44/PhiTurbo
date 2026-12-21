@@ -41,6 +41,10 @@ GLFWwindow* g_window = reinterpret_cast<GLFWwindow*>(&g_windowObj);
 
 std::atomic<bool> g_shouldClose(false);
 std::atomic<bool> g_surfaceReady(false);
+// 前台焦点：来电 / 下拉状态栏 / 切后台会夺走焦点（生命周期回调在 UIKit 主线程，
+// 游戏主循环在独立线程，必须用原子）。
+std::atomic<bool> g_appFocused(true);
+std::atomic<bool> g_focusLostPending(false);
 
 int g_width = 0;
 int g_height = 0;
@@ -261,7 +265,19 @@ static void iosReleaseTouch(UITouch* t) {
     return YES;
 }
 
-- (void)applicationDidEnterBackground:(UIApplication*)app { /* 移动端暂不挂起音频/计时 */ }
+// 来电 / 拉下状态栏 / 切到别的 App：都会先 resignActive，游戏侧据此暂停或冻结
+- (void)applicationWillResignActive:(UIApplication*)app {
+    (void)app;
+    if (g_appFocused.exchange(false)) g_focusLostPending.store(true);
+}
+- (void)applicationDidBecomeActive:(UIApplication*)app {
+    (void)app;
+    g_appFocused.store(true);
+}
+- (void)applicationDidEnterBackground:(UIApplication*)app {
+    (void)app;
+    if (g_appFocused.exchange(false)) g_focusLostPending.store(true);
+}
 - (void)applicationWillTerminate:(UIApplication*)app { g_shouldClose = true; }
 
 @end
@@ -386,6 +402,14 @@ std::string pfWritableRoot() {
         if (paths.count > 0) g_writableRoot = [[paths firstObject] UTF8String];
     }
     return g_writableRoot.empty() ? pfAssetRoot() : g_writableRoot;
+}
+
+bool pfIsFocused() {
+    return g_appFocused.load();
+}
+
+bool pfConsumeFocusLost() {
+    return g_focusLostPending.exchange(false);
 }
 
 std::string pfAssetPath(const char* rel) {

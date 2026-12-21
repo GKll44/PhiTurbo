@@ -413,6 +413,11 @@ float scaled(float pxValue);
 extern float musicVolume;
 extern float sfxVolume;
 
+// 失焦冻结时的声音淡出：用 engine 主音量在 AUDIO_DUCK_SEC 内渐变到 0 / 回到 1，
+// 不改动玩家设置的 musicVolume / sfxVolume。每帧调 updateAudioDuck 推进。
+void setAudioDucked(bool ducked);
+void updateAudioDuck(float deltaTime);
+
 bool initAudio();
 bool isAudioFinished();
 void cleanupAudio();

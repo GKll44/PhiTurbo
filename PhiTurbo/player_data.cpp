@@ -21,10 +21,37 @@ std::string dataDir() {
 #if PHI_PLATFORM_IOS
     // iOS 的 CWD 是只读的 app bundle，配置必须落到可写目录
     return pfWritableRoot();
-#else
-    // 桌面：工作目录（与 resourcepack.txt 一致）
-    // Android：prepareAssets() 已 chdir 到 internalDataPath
+#elif PHI_PLATFORM_ANDROID
+    // prepareAssets() 已 chdir 到 internalDataPath（应用私有可写目录）
     return std::string(".");
+#else
+    // 桌面：玩家信息落到系统"应用数据"目录，不再写程序/工作目录。
+    //   Windows  %APPDATA%\PhiTurbo（漫游 AppData，随用户走）
+    //   macOS    ~/Library/Application Support/PhiTurbo
+    //   Linux    $XDG_CONFIG_HOME/PhiTurbo（缺省 ~/.config）
+    // 取不到时退回 pfWritableRoot()，并按需建目录，保证 fopen 能写。
+    static std::string cached;
+    if (!cached.empty()) return cached;
+
+    std::string base;
+#if PHI_PLATFORM_WINDOWS
+    const char* appData = getenv("APPDATA");
+    if (appData && *appData) base = appData;
+#elif PHI_PLATFORM_MACOS
+    const char* home = getenv("HOME");
+    if (home && *home) base = std::string(home) + "/Library/Application Support";
+#elif PHI_PLATFORM_LINUX
+    const char* xdg = getenv("XDG_CONFIG_HOME");
+    if (xdg && *xdg) base = xdg;
+    else {
+        const char* home = getenv("HOME");
+        if (home && *home) base = std::string(home) + "/.config";
+    }
+#endif
+    if (base.empty()) base = pfWritableRoot();
+    cached = base + "/PhiTurbo";
+    pfEnsureDir(cached);
+    return cached;
 #endif
 }
 
@@ -87,6 +114,54 @@ void applyField(const std::string& key, const std::string& value) {
     }
 }
 
+// 桌面端历史上把存档写在进程工作目录，迁到 AppData 后首次启动先把旧文件搬过去，
+// 免得老玩家的名称/设置/头像凭空丢失。移动端两处目录本就相同，无需迁移。
+void migrateLegacyData() {
+#if !PHI_PLATFORM_MOBILE
+    const std::string legacyData = std::string("./") + kDataFileName;
+    const std::string newData    = dataFilePath();
+    if (legacyData == newData) return;
+    if (!pfFileExists(legacyData) || pfFileExists(newData)) return;
+
+    // 先解析旧存档里的头像文件名，等会儿一起搬
+    std::string legacyAvatar;
+    const std::string oldText = readAllText(legacyData, 64 * 1024);
+    size_t pos = 0;
+    while (pos < oldText.size()) {
+        size_t end = oldText.find('\n', pos);
+        if (end == std::string::npos) end = oldText.size();
+        std::string line = oldText.substr(pos, end - pos);
+        pos = end + 1;
+        if (!line.empty() && line[line.size() - 1] == '\r') line.erase(line.size() - 1);
+        if (line.compare(0, 7, "avatar=") == 0) {
+            legacyAvatar = line.substr(7);
+            break;
+        }
+    }
+
+    FILE* src = fopen(legacyData.c_str(), "rb");
+    if (!src) return;
+    FILE* dst = fopen(newData.c_str(), "wb");
+    if (!dst) { fclose(src); return; }
+    char buf[8192];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), src)) > 0) fwrite(buf, 1, n, dst);
+    fclose(src);
+    fclose(dst);
+
+    if (!legacyAvatar.empty() &&
+        legacyAvatar.find('/') == std::string::npos &&
+        legacyAvatar.find('\\') == std::string::npos) {
+        const std::string oldAvatar = std::string("./") + legacyAvatar;
+        std::vector<unsigned char> bytes;
+        if (pfReadFile(oldAvatar, bytes) && !bytes.empty()) {
+            FILE* a = fopen(avatarFilePath(legacyAvatar).c_str(), "wb");
+            if (a) { fwrite(bytes.data(), 1, bytes.size(), a); fclose(a); }
+        }
+    }
+#endif
+}
+
 std::string lowerExt(const std::string& path) {
     const size_t dot   = path.find_last_of('.');
     const size_t slash = path.find_last_of("/\\");
@@ -101,6 +176,7 @@ std::string lowerExt(const std::string& path) {
 }  // namespace
 
 void playerDataLoad() {
+    migrateLegacyData();
     const std::string text = readAllText(dataFilePath(), 64 * 1024);
     if (text.empty()) {
         // 首次运行：生成一份默认存档，之后每次启动都能续上

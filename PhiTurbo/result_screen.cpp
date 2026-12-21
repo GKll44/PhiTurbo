@@ -511,9 +511,12 @@ void renderResultScreen() {
 
         float status_x = main_rect.x + dx;
         float status_y = main_rect.y + main_rect.h - MAIN_PAD_BOTTOM;
-        glColor4f(1, 1, 1, mainTextAlpha);
-        drawTextAligned(Autoplay ? "AUTOPLAY" : "COMBO", status_x, status_y,
-                        0.0f, 1.0f, MAIN_STATUS_SZ, W, H);
+        // 手打模式不显示 COMBO 标签；AUTOPLAY 时保留 AUTOPLAY 字样
+        if (Autoplay) {
+            glColor4f(1, 1, 1, mainTextAlpha);
+            drawTextAligned("AUTOPLAY", status_x, status_y,
+                            0.0f, 1.0f, MAIN_STATUS_SZ, W, H);
+        }
 
         // 分数
         float statusFpx = resultFontPx(MAIN_STATUS_SZ, W);

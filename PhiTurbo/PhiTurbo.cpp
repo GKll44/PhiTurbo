@@ -43,6 +43,10 @@ enum GameState {
 
 GameState gameState = STATE_START_SCREEN;
 
+// 移动端失焦且当前界面无法暂停时的"冻结"标志：暂停逻辑推进、声音淡出，
+// 等焦点回来再解冻。游戏中失焦则走正常 pauseGame()，不置这个标志。
+static bool g_frozenByFocus = false;
+
 // ESC 边沿检测：长按 ESC 从预览/游戏返回时，别连着把开始界面也退出
 static bool g_escapeDownPrev = false;
 
@@ -1369,20 +1373,51 @@ int phiMain() {
         // 软键盘输入再次之：文本变化要同一帧进编辑缓冲
         pollTextInput();
 
-        // 移动端被文件选择器 / 其它 Activity 遮挡时 EGL 表面会被销毁，
-        // 这时候继续发 GL 命令属于未定义行为，只泵事件、跳过绘制
-        if (!pfCanRender()) {
-            glfwPollEvents();
-            pfSleepMs(16);
-            continue;
-        }
-
         double currentTime = glfwGetTime();
         double frameTime = currentTime - lastTime;
         lastTime = currentTime;
 
         if (frameTime > 0.25) {
             frameTime = 0.25;
+        }
+
+        // ============================================================
+        // 移动端前台焦点：响铃 / 下拉状态栏 / 切出去都会夺走焦点。
+        //   游戏中  → 正常暂停（pauseGame 已停 BGM）
+        //   其它界面暂停不了 → 冻结逻辑推进 + 声音渐隐，焦点回来再解冻淡入
+        // 桌面端 pfConsumeFocusLost() 恒 false，这段等于不存在。
+        // 必须放在 pfCanRender() 之前：切后台会先销毁 EGL 表面，若放在
+        // 渲染检查之后，失焦事件就被那次 continue 吞掉，暂停不会触发。
+        // ============================================================
+        if (pfConsumeFocusLost()) {
+            if (gameState == STATE_PLAYING && pauseState == PAUSE_NONE) {
+                pauseGame();
+            } else {
+                g_frozenByFocus = true;
+                setAudioDucked(true);
+            }
+        }
+        if (g_frozenByFocus && pfIsFocused()) {
+            // 回到前台：解冻并把音量淡回
+            g_frozenByFocus = false;
+            setAudioDucked(false);
+        }
+        // 渐隐/渐显每帧推进；即使仍在冻结也让音量动画跑完
+        updateAudioDuck((float)frameTime);
+
+        if (g_frozenByFocus) {
+            // 冻结期间不推进任何游戏逻辑/渲染，只泵事件等待焦点恢复
+            glfwPollEvents();
+            pfSleepMs(16);
+            continue;
+        }
+
+        // 移动端被文件选择器 / 其它 Activity 遮挡时 EGL 表面会被销毁，
+        // 这时候继续发 GL 命令属于未定义行为，只泵事件、跳过绘制
+        if (!pfCanRender()) {
+            glfwPollEvents();
+            pfSleepMs(16);
+            continue;
         }
 
         // ESC 只认"刚按下"这一个边沿，避免一次长按连续触发多个界面
@@ -1786,16 +1821,19 @@ int phiMain() {
         renderPlayfieldBars();
 
         // 演奏区视口：判定线/音符/噪域都画不到黑条上
+        // 顺序与 RPE Next 一致：音符与判定线 → 第一层 shader → UI → 噪域 → 第二层 shader。
+        // Disabled 噪域必须晚于判定线：本谱面 zOrder=-500 的黑线会覆盖整块演奏区，
+        // 若先画 Disabled 再画线，噪域会被黑线吞掉，two_tone 之后就完全看不见。
         glViewport(playfieldViewportX, 0, playfieldViewportW, windowHeight);
-        renderBlockAreasDisabled();
 		renderJudgeLines();
 		renderNotes();
         if (HIT_EFFECTS_ENABLED) renderHitEffects();
 		renderTextEvents();
-        stepExtraStage1();   // 解析 + 非 global 特效：HUD 与噪域 Active 层画在其上
+        stepExtraStage1();   // 解析 + 非 global 特效（第一层 shader）
         glViewport(0, 0, windowWidth, windowHeight);
 		renderUI();
         glViewport(playfieldViewportX, 0, playfieldViewportW, windowHeight);
+		renderBlockAreasDisabled();  // Disabled 与 Active 都在 UI 之后、global 特效之前
 		renderBlockAreas();
         glViewport(0, 0, windowWidth, windowHeight);
 

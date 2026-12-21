@@ -6,9 +6,10 @@
 // 开始界面玩家编辑数据的持久化
 //   一份纯文本 player_data.txt 存全部设置：
 //   玩家名 / 课题模式等级 / RKS / 头像副本，以及两条音量、三个勾选框。
-//   路径策略：桌面与 Android 用当前工作目录（Android 启动时已 chdir
-//   到内部 files 目录，与 resourcepack.txt 一致）；iOS 的 CWD 是只读
-//   bundle，改用 pfWritableRoot()。
+//   路径策略：桌面写到系统应用数据目录（Windows %APPDATA%\PhiTurbo /
+//   macOS Application Support / Linux XDG_CONFIG_HOME），旧工作目录存档
+//   首次启动会自动迁移；Android 用内部 files 目录（启动时已 chdir），
+//   iOS 的 CWD 是只读 bundle，改用 pfWritableRoot()。
 // ============================================================
 
 // 启动时恢复。必须在 GL 上下文与 phiGLInit() 之后调用（要加载头像纹理）。

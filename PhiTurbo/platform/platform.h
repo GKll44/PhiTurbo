@@ -63,3 +63,12 @@ void pfPollTextInput();
 bool pfCanRender();
 // 跨平台小睡（主循环被挂起时用）
 void pfSleepMs(int ms);
+
+// ---------------- 应用焦点（移动端生命周期）----------------
+// 响铃 / 下拉状态栏 / 切后台等会夺走前台焦点，游戏需要据此暂停或冻结。
+// 桌面端恒为"有焦点"，不会触发失焦边沿。
+// 当前是否拥有前台焦点
+bool pfIsFocused();
+// 消费一次"失去焦点"事件边沿；返回 true 表示自上次调用以来发生过失焦
+bool pfConsumeFocusLost();
+

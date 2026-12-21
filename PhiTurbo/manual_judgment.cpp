@@ -74,6 +74,9 @@ static TouchSlot* acquireSlot(int id) {
 static const float BLOCK_TOUCH_INSET_LOCAL = 0.05f;   // maxBlockTouchInsetLocal
 static const float BLOCK_TOUCH_INSET_CLAMP = 0.25f;   // blockTouchInsetScreenHeightRatio
 static const float BLOCK_TOUCH_FADE_SEC    = 0.1f;    // 官方 TouchHover Show/Hide
+// 在官方 inset 之上再收一点点判定范围：普通块更难挡、减法块更容易抵消，
+// 让噪域边缘的触点不被误判为屏蔽（渲染范围不变，只影响判定）。
+static const float BLOCK_HIT_SHRINK_LOCAL  = 0.02f;
 
 struct BlockRect {
     float cx, cy, cosA, sinA, halfW, halfH;
@@ -106,9 +109,11 @@ static bool blockRectContains(const BlockRect& r, float px, float py, bool inset
     // 渲染用 R(+angle)，逆变换是 R(-angle)
     const float lx =  dx * r.cosA + dy * r.sinA;
     const float ly = -dx * r.sinA + dy * r.cosA;
-    // C++ 以屏幕高度归一化世界坐标，等价于官方 0.05 * (2/aspect)
-    const float insetWorld = inset
-        ? BLOCK_TOUCH_INSET_LOCAL * (orthoTop - orthoBottom) : 0.0f;
+    // C++ 以屏幕高度归一化世界坐标，等价于官方 0.05 * (2/aspect)。
+    // 判定额外再收 BLOCK_HIT_SHRINK_LOCAL，缩小噪域的实际屏蔽范围。
+    const float insetLocal = (inset ? BLOCK_TOUCH_INSET_LOCAL : 0.0f)
+                           + BLOCK_HIT_SHRINK_LOCAL;
+    const float insetWorld = insetLocal * (orthoTop - orthoBottom);
     const float ix = std::min(insetWorld,
                               BLOCK_TOUCH_INSET_CLAMP * 2.0f * r.halfW);
     const float iy = std::min(insetWorld,
@@ -158,7 +163,10 @@ void updateBlockTouchInput(float deltaTime) {
         }
         t.blockActive = playing && t.active && t.blockInfected;
 
-        if (t.blockActive) {
+        // 只在触点位于演奏区内时更新亮光位置。移出演奏区后 worldX/Y 会被
+        // updateSlotGeometry 清零（恰好是演奏区中心），若照常写入会让 hover
+        // 亮光突然闪到画面中间；此时保留最后一次有效位置，等渐隐即可。
+        if (t.blockActive && t.insidePlayfield) {
             t.lastBlockX = t.worldX;
             t.lastBlockY = t.worldY;
         }

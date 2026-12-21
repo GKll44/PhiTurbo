@@ -103,7 +103,7 @@ bool apFcIndicator = true;
 bool doubleHint    = true;
 
 // ---- 玩家信息（谱面预览界面里填写）----
-std::string playerName = "GKll44";   // 与结算界面原先的默认值一致，可编辑
+std::string playerName = "Guest";   // 首次运行的默认玩家名，可在开始界面编辑
 int         classModeLevel = 3;
 float       playerRks = 15.00f;
 std::string playerAvatarPath;
@@ -1254,6 +1254,30 @@ bool isChartFinished() {
 float musicVolume = 1.0f;
 float sfxVolume   = 1.0f;
 
+// 失焦淡出：engine 主音量倍率（0=静音，1=原音量）。
+// 与玩家音量分开，避免覆盖滑动条设置；只在引擎已初始化时才写 engine。
+static bool  s_audioDucked   = false;
+static bool  s_audioEngineOk = false;
+static float s_duckGain      = 1.0f;
+static const float AUDIO_DUCK_SEC = 0.30f;
+
+void setAudioDucked(bool ducked) {
+    s_audioDucked = ducked;
+}
+
+void updateAudioDuck(float deltaTime) {
+    if (!s_audioEngineOk) return;
+    const float target = s_audioDucked ? 0.0f : 1.0f;
+    if (deltaTime > 0.0f) {
+        const float step = deltaTime / AUDIO_DUCK_SEC;
+        if (s_duckGain < target)      s_duckGain = std::min(target, s_duckGain + step);
+        else if (s_duckGain > target) s_duckGain = std::max(target, s_duckGain - step);
+    } else {
+        s_duckGain = target;
+    }
+    ma_engine_set_volume(&audioEngine, s_duckGain);
+}
+
 // 加载失败时 sound 是全零结构，set_volume 只写结构体内的字段，安全
 void applyMusicVolume() {
     if (bgmSoundInitialized) {
@@ -1410,6 +1434,9 @@ bool initAudio() {
         return false;
     }
 
+    s_audioEngineOk = true;
+    s_duckGain = s_audioDucked ? 0.0f : 1.0f;
+    ma_engine_set_volume(&audioEngine, s_duckGain);
     applyMusicVolume();
 
     return true;
@@ -1455,6 +1482,8 @@ bool isAudioFinished() {
 }
 
 void cleanupAudio() {
+    s_audioEngineOk = false;
+    s_duckGain = 1.0f;
     if (droppedHitSoundCount > 0) {
         std::cerr << "Dropped hit sounds because no hit-sound voice was available: "
                   << droppedHitSoundCount << std::endl;

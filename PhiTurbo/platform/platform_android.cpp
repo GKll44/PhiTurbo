@@ -66,6 +66,11 @@ int g_height = 0;
 bool g_shouldClose = false;
 bool g_hintSamples = 0;
 
+// 前台焦点：响铃 / 下拉状态栏 / 切后台都会夺走焦点。
+// g_focusLostPending 用原子，因为生命周期回调与游戏主循环可能不在同一线程。
+std::atomic<bool> g_appFocused{true};
+std::atomic<bool> g_focusLostPending{false};
+
 // 输入
 double g_mouseX = 0.0, g_mouseY = 0.0;
 bool   g_mouseDown = false;
@@ -753,6 +758,14 @@ bool pfCanRender() {
         && g_eglContext != EGL_NO_CONTEXT;
 }
 
+bool pfIsFocused() {
+    return g_appFocused.load();
+}
+
+bool pfConsumeFocusLost() {
+    return g_focusLostPending.exchange(false);
+}
+
 // ============================================================
 // 入口
 // ============================================================
@@ -771,10 +784,13 @@ static void handleAppCmd(android_app* app, int32_t cmd) {
             destroyEGLSurface();
             break;
         case APP_CMD_PAUSE:
-            LOGI("APP_CMD_PAUSE");
+            LOGI("APP_CMD_PAUSE（失去前台，游戏侧应暂停/冻结）");
+            // 响铃、下拉状态栏、切到别的 App 都会走 PAUSE
+            if (g_appFocused.exchange(false)) g_focusLostPending.store(true);
             break;
         case APP_CMD_RESUME:
-            LOGI("APP_CMD_RESUME");
+            LOGI("APP_CMD_RESUME（回到前台）");
+            g_appFocused.store(true);
             break;
         case APP_CMD_WINDOW_RESIZED:
         case APP_CMD_CONTENT_RECT_CHANGED:
@@ -782,7 +798,12 @@ static void handleAppCmd(android_app* app, int32_t cmd) {
             updateSizeFromWindow();
             break;
         case APP_CMD_GAINED_FOCUS:
+            LOGI("APP_CMD_GAINED_FOCUS");
+            g_appFocused.store(true);
+            break;
         case APP_CMD_LOST_FOCUS:
+            LOGI("APP_CMD_LOST_FOCUS（输入焦点被夺走）");
+            if (g_appFocused.exchange(false)) g_focusLostPending.store(true);
             break;
         case APP_CMD_DESTROY:
             g_shouldClose = true;

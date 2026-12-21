@@ -139,3 +139,15 @@ void pfSleepMs(int ms) {
     if (ms <= 0) return;
     std::this_thread::sleep_for(std::chrono::milliseconds(ms));
 }
+
+// 桌面没有"被系统夺走前台"的概念，恒为有焦点、无失焦事件。
+// 移动端由各自的平台文件（platform_android.cpp / platform_ios.mm）覆盖实现。
+#if !PHI_PLATFORM_MOBILE
+bool pfIsFocused() {
+    return true;
+}
+
+bool pfConsumeFocusLost() {
+    return false;
+}
+#endif

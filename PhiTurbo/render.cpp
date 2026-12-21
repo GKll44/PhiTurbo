@@ -871,14 +871,36 @@ void renderUI() {
         const char* levelText = chartState.chartLoaded
             ? chartState.currentChart.meta.level.c_str()
             : UI_LEVEL_TEXT;
-        float levelW = getUTF8TextWidth(levelText, bottomFontSize);
-        float levelX = uiW - levelW - padX;
+        // 难度符号（如 IN/EZ/AT，不带数字）与定数（如 15）拆成两段渲染，
+        // 中间留出比默认空格更宽的间距，避免两者挤在一起。
+        // 定数仍贴右边缘，难度符号在其左侧按 gap 让位。
+        const std::string lv(levelText);
+        std::string diff, rating;
+        const size_t sp = lv.find_first_of(" \t");
+        if (sp != std::string::npos) {
+            diff = lv.substr(0, sp);
+            rating = lv.substr(sp);
+            while (!rating.empty() && (rating[0] == ' ' || rating[0] == '\t'))
+                rating.erase(rating.begin());
+        } else {
+            diff = lv;
+        }
+        const float gap = 10.0f * uiScale;
+        const float levelRight = uiW - padX;
+        const float ratingW = rating.empty() ? 0.0f
+                                             : getUTF8TextWidth(rating.c_str(), bottomFontSize);
+        const float diffW   = getUTF8TextWidth(diff.c_str(), bottomFontSize);
+        const float ratingX = levelRight - ratingW;
+        const float diffX   = ratingX - (rating.empty() ? 0.0f : gap) - diffW;
+
         glPushMatrix();
         pushUIBindingTransform(binding, uiW - padX,
                                bottomRowCenterY - bottomFontSize * 0.5f);
         glColor4f(1.0f, 1.0f, 1.0f,
                  gBot.alpha * (binding ? binding->alpha : 1.0f));
-        renderUTF8Text(levelText, levelX, bottomRowCenterY, bottomFontSize);
+        renderUTF8Text(diff.c_str(), diffX, bottomRowCenterY, bottomFontSize);
+        if (!rating.empty())
+            renderUTF8Text(rating.c_str(), ratingX, bottomRowCenterY, bottomFontSize);
         glPopMatrix();
     }
 
@@ -2334,6 +2356,26 @@ void renderBlurredFullscreenBackground(float alpha, float dimAlpha) {
 }
 
 // ============================================================
+// 判定线绘制顺序
+// ============================================================
+
+// 与官方 Chart::order 保持一致：按 zOrder 升序，相同 zOrder 用谱面原始下标稳定排序。
+// 官方会把 attachUI 的线从 order 中排除；这里保留它们，但各渲染入口仍会跳过，
+// 因此结果一致。
+static const std::vector<int>& getJudgeLineDrawOrder() {
+    static std::vector<int> order;
+    const int count = chartState.activeLineCount;
+    order.resize((size_t)count);
+    for (int i = 0; i < count; ++i) order[(size_t)i] = i;
+    std::sort(order.begin(), order.end(), [](int a, int b) {
+        const int za = chartState.currentChart.judgeLines[a].zOrder;
+        const int zb = chartState.currentChart.judgeLines[b].zOrder;
+        return za != zb ? za < zb : a < b;
+    });
+    return order;
+}
+
+// ============================================================
 // Note 渲染
 // ============================================================
 
@@ -2406,16 +2448,43 @@ void renderNotes() {
         }
     };
 
+    // 音符也按所属判定线的 zOrder 排序，保持同 zOrder 内原有的时间顺序。
+    // 这样低层级的线不会盖住高层级的音符，和官方“按 line order 逐线绘制”一致。
+    static std::vector<int> noteDrawOrder;
+    static std::vector<int> lineRank;
+    noteDrawOrder.clear();
+    noteDrawOrder.reserve((size_t)renderCount);
     for (int pos = 0; pos < renderCount; ++pos) {
-        const int i = chartState.chartLoaded ? activeNoteIndices[pos] : pos;
+        noteDrawOrder.push_back(chartState.chartLoaded ? activeNoteIndices[pos] : pos);
+    }
+
+    const std::vector<int>& lineOrder = getJudgeLineDrawOrder();
+    const int lineCount = (int)lineOrder.size();
+    lineRank.assign((size_t)lineCount + 1, lineCount);
+    for (int r = 0; r < lineCount; ++r) {
+        lineRank[(size_t)lineOrder[(size_t)r]] = r;
+    }
+    std::stable_sort(noteDrawOrder.begin(), noteDrawOrder.end(), [&](int a, int b) {
+        int la = notes[a].judgeLineIdx;
+        int lb = notes[b].judgeLineIdx;
+        if (la < 0 || la >= lineCount) la = lineCount;
+        if (lb < 0 || lb >= lineCount) lb = lineCount;
+        return lineRank[(size_t)la] < lineRank[(size_t)lb];
+    });
+
+    for (int pos = 0; pos < renderCount; ++pos) {
+        const int i = noteDrawOrder[(size_t)pos];
         const Note& n = notes[i];
         if (!n.active) continue;
+        // PEZ/RPE 的 note Alpha 为负数时视为隐藏，不参与渲染
+        if (n.alpha < 0.0f) continue;
 
         int lineIdx = n.judgeLineIdx;
         if (lineIdx < 0 || lineIdx >= chartState.activeLineCount) continue;
 
-        const JudgeLine& chartLine = chartState.currentChart.judgeLines[lineIdx];
         const JudgeLineRenderState& Is = chartState.lineStates[lineIdx];
+        // 判定线 Alpha（不透明度）为负时，该线上的 note 不渲染
+        if (Is.alpha < 0.0f) continue;
 
         float lineCenterX = Is.waveOffsetX;
         float lineCenterY = Is.waveOffsetY;
@@ -2435,6 +2504,8 @@ void renderNotes() {
                 noteAlpha *= k;
             }
         }
+        // alphaControl 等叠加后若为负，也不渲染
+        if (noteAlpha < 0.0f) continue;
 
         float tintR = n.tintR, tintG = n.tintG, tintB = n.tintB;
 
@@ -2490,7 +2561,9 @@ void renderNotes() {
         const bool judgedVisualNote =
             n.judgedVisual || n.holdMissGhost || n.positionFrozen;
         const bool bypassCover = waitingJudgement || judgedVisualNote;
-        if (chartLine.isCover != 0 && n.type != NOTE_TYPE_HOLD &&
+        // 越线处理始终应用：忽略谱面的 isCover 字段，越线的 note 一律不绘制。
+        // 判定中/判定后视觉（bypassCover）仍保留例外，避免判定反馈被误隐藏。
+        if (n.type != NOTE_TYPE_HOLD &&
             !bypassCover &&
             side * (n.dist + yOffsetWorld) < 0.0f) {
             continue;
@@ -2529,7 +2602,8 @@ void renderNotes() {
                 tailDist = n.dist;
             }
 
-            if (chartLine.isCover != 0 && !bypassCover &&
+            // 越线处理始终应用：忽略谱面的 isCover 字段（hold 同上）。
+            if (!bypassCover &&
                 side * (0.5f * (headDist + tailDist) + yOffsetWorld) < 0.0f) {
                 continue;
             }
@@ -2759,7 +2833,9 @@ void renderJudgeLines() {
     const float LINE_HALF_LENGTH_WORLD =
         (lineLengthPx / (float)REFERENCE_WIDTH) * WORLD_WIDTH * 0.5f;
 
-    for (int i = 0; i < chartState.activeLineCount; ++i) {
+    const std::vector<int>& lineOrder = getJudgeLineDrawOrder();
+    for (int orderPos = 0; orderPos < (int)lineOrder.size(); ++orderPos) {
+        const int i = lineOrder[(size_t)orderPos];
         const JudgeLineRenderState& ls = chartState.lineStates[i];
         const JudgeLine& line = chartState.currentChart.judgeLines[i];
 
@@ -3217,7 +3293,9 @@ void renderHitEffects() {
 // ============================================================
 
 void renderTextEvents() {
-    for (int i = 0; i < chartState.activeLineCount; ++i) {
+    const std::vector<int>& lineOrder = getJudgeLineDrawOrder();
+    for (int orderPos = 0; orderPos < (int)lineOrder.size(); ++orderPos) {
+        const int i = lineOrder[(size_t)orderPos];
         const JudgeLineRenderState& ls = chartState.lineStates[i];
         // 只有文字线画文字
         if (!chartState.currentChart.judgeLines[i].isTextLine) continue;
