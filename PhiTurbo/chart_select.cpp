@@ -433,7 +433,7 @@ void renderChartSelect(int selectedIndex, float scrollOffset) {
         float infoCenterY = itemY + itemH * 0.28f;
 
         glColor3f(0.7f, 0.7f, 0.7f);
-        renderText(infoStr, textX, infoCenterY, infoSize);
+        renderUTF8Text(infoStr, textX, infoCenterY, infoSize);
     }
 
     const char* hint = "Click to select, ESC to back";

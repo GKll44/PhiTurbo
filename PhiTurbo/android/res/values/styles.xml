@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 系统 Material 主题（API 21+，无需 AppCompat / Material Components AAR） -->
+    <style name="PhiTheme" parent="android:style/Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:colorPrimary">@color/phi_primary</item>
+        <item name="android:colorPrimaryDark">@color/phi_surface</item>
+        <item name="android:colorAccent">@color/phi_primary</item>
+        <item name="android:windowBackground">@color/phi_surface</item>
+        <item name="android:textColorPrimary">@color/phi_on_surface</item>
+        <item name="android:textColorSecondary">@color/phi_on_surface_variant</item>
+        <item name="android:windowContentOverlay">@null</item>
+    </style>
+</resources>

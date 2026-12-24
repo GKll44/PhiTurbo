@@ -659,9 +659,10 @@ int pfPickPoll(std::string& out) {
 }
 
 // ---------------- 软键盘文本输入 ----------------
-// Java 侧 EditText 的 TextWatcher 把文本变化写进静态字段，C++ 每帧取回，
-// 按 UTF-8 码点做增量 diff，再转成桌面同款 char/backspace/enter 回调。
-// 这样开始界面的编辑缓冲、字节上限、UTF-8 裁剪逻辑一个字都不用改。
+// Java 侧底部全宽原生 EditText 只在输入完成时给出一次 @done:<text>，
+// 打字/候选/组合过程不回传，避免中文输入法半截拼音污染游戏编辑缓冲。
+// C++ 把最终文本与基线按 UTF-8 码点做 diff，转成桌面同款
+// char/backspace/enter 回调，开始界面的编辑缓冲与字节上限逻辑无需改动。
 
 static std::string g_lastInputText;
 
@@ -708,18 +709,8 @@ void pfShowTextInput(bool show, const char* initialText) {
 void pfPollTextInput() {
     if (!g_charCb && !g_keyCb) return;
     const std::string r = callJavaString("pollTextInput", "");
-    if (r.empty() || r == "@idle") return;
-
-    bool done = false;
-    std::string text;
-    if (r.compare(0, 6, "@text:") == 0) {
-        text = r.substr(6);
-    } else if (r.compare(0, 6, "@done:") == 0) {
-        done = true;
-        text = r.substr(6);
-    } else {
-        return;
-    }
+    if (r.compare(0, 6, "@done:") != 0) return;   // "@idle" 或空
+    const std::string text = r.substr(6);
 
     const std::vector<size_t> oldOfs = utf8CodepointOffsets(g_lastInputText);
     const std::vector<size_t> newOfs = utf8CodepointOffsets(text);
@@ -746,7 +737,8 @@ void pfPollTextInput() {
         for (size_t i = common; i < newCount; ++i)
             g_charCb(g_window, utf8DecodeAt(text, newOfs[i]));
     }
-    if (done && g_keyCb)
+    // 完成键提交编辑缓冲（playerCommitEdit），随后游戏失焦会关闭原生输入栏
+    if (g_keyCb)
         g_keyCb(g_window, GLFW_KEY_ENTER, GLFW_PRESS, 0, 0);
 
     g_lastInputText = text;

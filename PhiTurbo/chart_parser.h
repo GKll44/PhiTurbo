@@ -174,6 +174,10 @@ struct BlockArea {
     // 是否为减法块
     bool isSubtract = false;
 
+    // true = 事件里的 easingType 是 RPE easing id（1-29，applyEasing）
+    // false = 官方 BlockArea easing id（0-14，evaluateOfficialEase）
+    bool useRpeEasing = false;
+
     std::vector<BlockAreaRotateEvent> rotateEvents;
     std::vector<BlockAreaMoveEvent>   moveEvents;
     std::vector<BlockAreaScaleEvent>  scaleEvents;

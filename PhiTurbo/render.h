@@ -52,7 +52,7 @@ void renderUTF8Text(const char* text, float screenX, float screenY, float fontSi
 float getUTF8TextWidth(const char* text, float fontSize, float stretchX = 1.0f);
 void renderUI();
 
-// 换谱面时预热 UTF-8 图集：图集只按建图那串字收集码点，否则后续汉字会被静默跳过
+// 预热 UTF-8 图集（可选；renderUTF8Text / getUTF8TextWidth 会自动按需补齐缺失字形）
 void primeUTF8TextAtlas(float fontSize, const char* sampleText);
 
 // RPE 贴图判定线的图片根目录（谱面包解压目录）；换谱面时调用，会丢弃贴图缓存

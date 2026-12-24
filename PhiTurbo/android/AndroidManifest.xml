@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.phiturbo"
-    android:versionCode="100001"
-    android:versionName="1.0.1">
+    android:versionCode="100002"
+    android:versionName="1.0.2">
 
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="33" />
 
@@ -20,13 +20,14 @@
         android:hardwareAccelerated="true"
         android:allowBackup="true"
         android:largeHeap="true"
-        android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+        android:theme="@style/PhiTheme">
 
         <activity
             android:name="com.phiturbo.PhiActivity"
             android:exported="true"
             android:screenOrientation="sensorLandscape"
-            android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|density"
+            android:configChanges="orientation|keyboard|keyboardHidden|screenSize|screenLayout|density"
+            android:windowSoftInputMode="adjustResize|stateHidden"
             android:launchMode="singleTask">
 
             <meta-data android:name="android.app.lib_name" android:value="phiturbo" />

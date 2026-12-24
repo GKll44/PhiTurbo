@@ -551,6 +551,11 @@ static void evaluateBlockArea(const BlockArea& area, float timeSec,
                    ? 1.0f
                    : std::max(0.0f, std::min(1.0f, (timeSec - start) / (end - start)));
     };
+    // 官方谱的 BlockArea 用 0-14 官方缓动；RPEN 直接保留 RPE easing id，走通用缓动表
+    auto easeAt = [&](float p, int easing) {
+        return area.useRpeEasing ? applyEasing(p, easing)
+                                 : evaluateOfficialEase(p, easing);
+    };
 
     // Scale keyframes are cumulative: each segment scales around its own
     // anchor, and uses the easing attached to its starting keyframe.
@@ -564,9 +569,9 @@ static void evaluateBlockArea(const BlockArea& area, float timeSec,
             const bool completed = timeSec >= to.time;
             const float p = segmentProgress(from.time, to.time);
             const float nextScaleX = from.scaleX + (to.scaleX - from.scaleX)
-                * (completed ? 1.0f : evaluateOfficialEase(p, from.easingTypeX));
+                * (completed ? 1.0f : easeAt(p, from.easingTypeX));
             const float nextScaleY = from.scaleY + (to.scaleY - from.scaleY)
-                * (completed ? 1.0f : evaluateOfficialEase(p, from.easingTypeY));
+                * (completed ? 1.0f : easeAt(p, from.easingTypeY));
             const float anchorX = nx2wx(from.anchorX);
             const float anchorY = ny2wy(from.anchorY);
             centerX = anchorX + (centerX - anchorX) * safeDivide(nextScaleX, from.scaleX);
@@ -587,7 +592,7 @@ static void evaluateBlockArea(const BlockArea& area, float timeSec,
             const bool completed = timeSec >= to.time;
             const float p = segmentProgress(from.time, to.time);
             const float nextRotation = from.rotation + (to.rotation - from.rotation)
-                * (completed ? 1.0f : evaluateOfficialEase(p, from.easingType));
+                * (completed ? 1.0f : easeAt(p, from.easingType));
             const float anchorX = nx2wx(from.anchorX);
             const float anchorY = ny2wy(from.anchorY);
             const float rad = (nextRotation - from.rotation) * 3.14159265359f / 180.0f;
@@ -614,9 +619,9 @@ static void evaluateBlockArea(const BlockArea& area, float timeSec,
             const bool completed = timeSec >= to.time;
             const float p = segmentProgress(from.time, to.time);
             moveX = from.endX + (to.endX - from.endX)
-                * (completed ? 1.0f : evaluateOfficialEase(p, from.easingTypeX));
+                * (completed ? 1.0f : easeAt(p, from.easingTypeX));
             moveY = from.endY + (to.endY - from.endY)
-                * (completed ? 1.0f : evaluateOfficialEase(p, from.easingTypeY));
+                * (completed ? 1.0f : easeAt(p, from.easingTypeY));
             if (!completed) break;
         }
         centerX += nx2wx(moveX) - baseX;

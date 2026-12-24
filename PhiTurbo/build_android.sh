@@ -108,10 +108,14 @@ java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 \
     --lib "$ANDROID_JAR" --min-api "$API" --output "$DEX" $CLASS_FILES
 
 # ---------- 4) 资源 + 清单 ----------
+# 主题与 drawable 是真正的 Android 资源，必须先 compile 再 link，否则 @style/@drawable 找不到
+RES_ZIP="$INTERM/res-$RUN_TAG.zip"
+"$AAPT2" compile --dir "$ROOT/android/res" -o "$RES_ZIP"
 "$AAPT2" link -o "$INTERM/base-$RUN_TAG.apk" -I "$ANDROID_JAR" \
     --manifest "$ROOT/android/AndroidManifest.xml" \
     -A "$STAGING" \
-    --min-sdk-version "$API" --target-sdk-version 33
+    --min-sdk-version "$API" --target-sdk-version 33 \
+    "$RES_ZIP"
 
 # ---------- 5) 塞入 dex + so ----------
 python "$ROOT/android/pack_apk.py" "$INTERM/base-$RUN_TAG.apk" "$INTERM/packed-$RUN_TAG.apk" "$DEX/classes.dex" "$ABI" "$SO"

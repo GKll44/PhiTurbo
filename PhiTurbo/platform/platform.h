@@ -52,8 +52,8 @@ int pfPickPoll(std::string& out);
 
 // ---------------- 软键盘文本输入（桌面为空实现）----------------
 // 显示/隐藏系统输入法，initialText 作为编辑框初值。
-// 输入过程中 pfPollTextInput 每帧把变化转成 GLFW char/key 回调，
-// 业务层无需区分桌面键盘与手机输入法。
+// Android 用底部全宽原生输入框，输入完成后 pfPollTextInput 一次性把最终文本
+// 转成 GLFW char/key 回调，业务层无需区分桌面键盘与手机输入法。
 void pfShowTextInput(bool show, const char* initialText);
 void pfPollTextInput();
 

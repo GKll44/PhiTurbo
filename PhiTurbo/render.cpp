@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <set>
 #include <algorithm>
 
 #ifdef _WIN32
@@ -170,102 +171,102 @@ static bool buildFontAtlas(FontAtlas& atlas, float pixelHeight) {
 
 // ============================================================
 // UTF-8 字体图集缓存
+//
+// 按字号缓存「已收集的码点集合 + 图集」。过去图集只按首次传入的那串
+// sampleText 建一次，之后渲染到新字符（尤其是日文歌名、作曲者、文字事件）
+// 时会被静默跳过；现在每次渲染/测宽前都会按需补齐缺失码点并重建图集。
 // ============================================================
 
-static std::map<int, UTF8FontAtlas> s_utf8FontAtlases;
+struct UTF8FontCache {
+    UTF8FontAtlas atlas;
+    std::vector<int> codepoints;          // 已收集的非 ASCII 码点
+    std::map<int, UTF8CharInfo> charMap;  // 码点 -> 字形，避免线性查找
+    float pixelHeight = 0.0f;
+};
 
-static bool buildUTF8FontAtlas(UTF8FontAtlas& atlas, float pixelHeight, const char* sampleText,
-                               const std::vector<int>* extraCodepoints = NULL) {
-    std::vector<int> codepoints;
-    std::map<int, bool> codepointMap;
+static std::map<int, UTF8FontCache> s_utf8FontCaches;
+static std::set<int> s_missingGlyphs;     // 字体本身没有的字形，只警告一次
 
-    for (int c = 32; c < 127; c++) {
-        codepointMap[c] = true;
-    }
-
-    if (sampleText) {
-        const char* p = sampleText;
-        while (*p) {
-            int cp, bytes;
-            if (decodeUTF8(p, cp, bytes)) {
-                if (cp >= 128 && !codepointMap.count(cp)) {
-                    codepointMap[cp] = true;
-                    codepoints.push_back(cp);
-                }
-                p += bytes;
-            } else {
-                p++;
+static void collectUTF8Codepoints(const char* text, std::vector<int>& out, std::set<int>& seen) {
+    if (!text) return;
+    const char* p = text;
+    while (*p) {
+        int cp, bytes;
+        if (decodeUTF8(p, cp, bytes)) {
+            if (cp >= 128 && !seen.count(cp)) {
+                seen.insert(cp);
+                out.push_back(cp);
             }
+            p += bytes;
+        } else {
+            p++;
         }
     }
+}
 
-    // 重建已有图集时，把原来就在线的码点一起打包
-    if (extraCodepoints) {
-        for (size_t i = 0; i < extraCodepoints->size(); ++i) {
-            int cp = (*extraCodepoints)[i];
-            if (cp >= 128 && !codepointMap.count(cp)) {
-                codepointMap[cp] = true;
-                codepoints.push_back(cp);
+static bool buildUTF8FontAtlas(UTF8FontAtlas& atlas, float pixelHeight,
+                               const std::vector<int>& codepoints) {
+    // ASCII 32..126 固定打包，其余只打包当前收集到的码点。
+    // 一次性交给 stbtt_PackFontRanges 打包（而非逐字符增量打包），
+    // 排布更紧凑，避免 skyline 碎片化导致放行不下。
+    std::vector<int> glyphCodepoints;
+    glyphCodepoints.reserve(codepoints.size() + 95);
+    for (int c = 32; c < 127; c++) glyphCodepoints.push_back(c);
+    for (int cp : codepoints) {
+        if (stbtt_FindGlyphIndex(&fontInfo, cp) == 0) {
+            if (!s_missingGlyphs.count(cp)) {
+                s_missingGlyphs.insert(cp);
+                std::cerr << "Font missing glyph: U+" << std::hex << cp << std::dec << std::endl;
             }
+            continue;
         }
+        glyphCodepoints.push_back(cp);
     }
 
-    if (codepoints.empty()) {
-        atlas.texture = 0;
-        return false;
-    }
+    const int numChars = (int)glyphCodepoints.size();
+    std::vector<stbtt_packedchar> packedChars(numChars);
+    stbtt_pack_range range;
+    range.font_size = pixelHeight;
+    range.first_unicode_codepoint_in_range = 0;
+    range.array_of_unicode_codepoints = glyphCodepoints.data();
+    range.num_chars = numChars;
+    range.chardata_for_range = packedChars.data();
 
-    int numChars = (int)codepoints.size();
+    // 2x2 超采样下每个字形约占 (2*pixelHeight)^2 字节，再留 skyline 碎片余量。
+    // 打包失败（返回 0）时自动放大图集重试，避免静默丢字。
+    const float glyphSpan = pixelHeight * 2.0f + 4.0f;
+    const double needBytes = (double)numChars * glyphSpan * glyphSpan * 1.35;
     int atlasSize = 256;
-    while (atlasSize * atlasSize < numChars * pixelHeight * pixelHeight * 2) {
+    while ((double)atlasSize * atlasSize < needBytes && atlasSize < 4096) atlasSize *= 2;
+
+    bool packedOk = false;
+    unsigned char* bitmap = NULL;
+    stbtt_pack_context packContext;
+    for (;;) {
+        bitmap = new unsigned char[(size_t)atlasSize * atlasSize];
+        memset(bitmap, 0, (size_t)atlasSize * atlasSize);
+        stbtt_PackBegin(&packContext, bitmap, atlasSize, atlasSize, 0, 2, NULL);
+        stbtt_PackSetOversampling(&packContext, 2, 2);
+        packedOk = stbtt_PackFontRanges(&packContext, fontTTFData, 0, &range, 1) != 0;
+        stbtt_PackEnd(&packContext);
+        if (packedOk || atlasSize >= 4096) break;
+        delete[] bitmap;
+        bitmap = NULL;
         atlasSize *= 2;
-        if (atlasSize > 4096) break;
     }
 
     atlas.atlasWidth = atlasSize;
     atlas.atlasHeight = atlasSize;
 
-    unsigned char* bitmap = new unsigned char[atlasSize * atlasSize];
-    memset(bitmap, 0, atlasSize * atlasSize);
-
-    stbtt_pack_context packContext;
-    stbtt_PackBegin(&packContext, bitmap, atlasSize, atlasSize, 0, 2, NULL);
-    stbtt_PackSetOversampling(&packContext, 2, 2);
-
-    float scale = stbtt_ScaleForPixelHeight(&fontInfo, pixelHeight);
-
-    for (int cp : codepoints) {
-        int glyphIndex = stbtt_FindGlyphIndex(&fontInfo, cp);
-        if (glyphIndex == 0) continue;
-
-        stbtt_packedchar pc;
-        stbtt_PackFontRange(&packContext, fontTTFData, 0, pixelHeight, cp, 1, &pc);
-
-        UTF8CharInfo info;
-        info.codepoint = cp;
-        info.u0 = pc.x0 / (float)atlasSize;
-        info.v0 = 1.0f - pc.y0 / (float)atlasSize;
-        info.u1 = pc.x1 / (float)atlasSize;
-        info.v1 = 1.0f - pc.y1 / (float)atlasSize;
-        info.x0 = pc.xoff;
-        info.x1 = pc.xoff2;
-        info.y0 = pc.yoff;
-        info.y1 = pc.yoff2;
-        info.advance = pc.xadvance;
-        atlas.chars.push_back(info);
-    }
-
-    stbtt_PackEnd(&packContext);
-
-    unsigned char* rgbaBitmap = new unsigned char[atlasSize * atlasSize * 4];
-    for (int i = 0; i < atlasSize * atlasSize; ++i) {
+    unsigned char* rgbaBitmap = new unsigned char[(size_t)atlasSize * atlasSize * 4];
+    for (size_t i = 0; i < (size_t)atlasSize * atlasSize; ++i) {
         rgbaBitmap[i * 4 + 0] = 255;
         rgbaBitmap[i * 4 + 1] = 255;
         rgbaBitmap[i * 4 + 2] = 255;
         rgbaBitmap[i * 4 + 3] = bitmap[i];
     }
 
-    unsigned char* flippedBitmap = new unsigned char[atlasSize * atlasSize * 4];
+    unsigned char* flippedBitmap = new unsigned char[(size_t)atlasSize * atlasSize * 4];
     flipBitmapVertical(flippedBitmap, rgbaBitmap, atlasSize, atlasSize);
 
     glGenTextures(1, &atlas.texture);
@@ -280,6 +281,33 @@ static bool buildUTF8FontAtlas(UTF8FontAtlas& atlas, float pixelHeight, const ch
     delete[] rgbaBitmap;
     delete[] bitmap;
 
+    atlas.chars.clear();
+    for (int i = 0; i < numChars; ++i) {
+        const stbtt_packedchar& pc = packedChars[i];
+        // 未打包成功的项坐标全为 0，跳过以免用无效 UV 画出空白
+        if (pc.x1 <= 0 && pc.y1 <= 0) {
+            if (glyphCodepoints[i] >= 128) {
+                std::cerr << "Font atlas packed failed: U+" << std::hex
+                          << glyphCodepoints[i] << std::dec
+                          << " (size " << pixelHeight << ", atlas " << atlasSize << ")" << std::endl;
+            }
+            continue;
+        }
+        UTF8CharInfo info;
+        info.codepoint = glyphCodepoints[i];
+        info.u0 = pc.x0 / (float)atlasSize;
+        info.v0 = 1.0f - pc.y0 / (float)atlasSize;
+        info.u1 = pc.x1 / (float)atlasSize;
+        info.v1 = 1.0f - pc.y1 / (float)atlasSize;
+        info.x0 = pc.xoff;
+        info.x1 = pc.xoff2;
+        info.y0 = pc.yoff;
+        info.y1 = pc.yoff2;
+        info.advance = pc.xadvance;
+        atlas.chars.push_back(info);
+    }
+
+    float scale = stbtt_ScaleForPixelHeight(&fontInfo, pixelHeight);
     atlas.size = pixelHeight;
     atlas.ascent  = fontAscent  * scale;
     atlas.descent = fontDescent * scale;
@@ -287,44 +315,63 @@ static bool buildUTF8FontAtlas(UTF8FontAtlas& atlas, float pixelHeight, const ch
     return atlas.texture != 0;
 }
 
-// 换谱面时预热文字图集
-void primeUTF8TextAtlas(float fontSize, const char* sampleText) {
-    if (!sampleText || !*sampleText) return;
+static UTF8FontCache* ensureUTF8FontCache(float fontSize, const char* text) {
+    if (!fontTTFData) return nullptr;
+
+    std::vector<int> newCodepoints;
+    std::set<int> seen;
+    collectUTF8Codepoints(text, newCodepoints, seen);
 
     const int key = (int)fontSize;
-    std::map<int, UTF8FontAtlas>::iterator it = s_utf8FontAtlases.find(key);
-    if (it == s_utf8FontAtlases.end()) {
-        UTF8FontAtlas atlas;
-        if (buildUTF8FontAtlas(atlas, fontSize, sampleText)) {
-            s_utf8FontAtlases[key] = atlas;
-        }
-        return;
-    }
+    std::map<int, UTF8FontCache>::iterator it = s_utf8FontCaches.find(key);
+    bool needRebuild = false;
+    std::vector<int> merged;
 
-    UTF8FontAtlas& existing = it->second;
-    std::map<int, bool> seen;
-    std::vector<int> extra;
-    for (size_t i = 0; i < existing.chars.size(); ++i) seen[existing.chars[i].codepoint] = true;
-
-    const char* p = sampleText;
-    while (*p) {
-        int cp, bytes;
-        if (decodeUTF8(p, cp, bytes)) {
-            if (cp >= 128 && !seen.count(cp)) {
-                seen[cp] = true;
-                extra.push_back(cp);
+    if (it == s_utf8FontCaches.end()) {
+        needRebuild = !newCodepoints.empty();
+        merged = newCodepoints;
+    } else {
+        UTF8FontCache& existing = it->second;
+        if (fabsf(existing.pixelHeight - fontSize) > 0.5f) needRebuild = true;
+        std::set<int> existingSet(existing.codepoints.begin(), existing.codepoints.end());
+        merged = existing.codepoints;
+        for (int cp : newCodepoints) {
+            if (!existingSet.count(cp)) {
+                existingSet.insert(cp);
+                merged.push_back(cp);
+                needRebuild = true;
             }
-            p += bytes;
-        } else {
-            p++;
         }
     }
-    if (extra.empty()) return;
 
-    UTF8FontAtlas rebuilt;
-    if (!buildUTF8FontAtlas(rebuilt, fontSize, sampleText, &extra)) return;
-    if (existing.texture != 0) glDeleteTextures(1, &existing.texture);
-    it->second = rebuilt;
+    if (needRebuild) {
+        UTF8FontCache rebuilt;
+        rebuilt.pixelHeight = fontSize;
+        rebuilt.codepoints = merged;
+        if (buildUTF8FontAtlas(rebuilt.atlas, fontSize, merged)) {
+            for (const auto& ch : rebuilt.atlas.chars) {
+                rebuilt.charMap[ch.codepoint] = ch;
+            }
+            if (it != s_utf8FontCaches.end()) {
+                if (it->second.atlas.texture != 0) glDeleteTextures(1, &it->second.atlas.texture);
+                it->second = std::move(rebuilt);
+            } else {
+                s_utf8FontCaches[key] = std::move(rebuilt);
+            }
+        } else if (it == s_utf8FontCaches.end()) {
+            return nullptr;
+        }
+    }
+
+    it = s_utf8FontCaches.find(key);
+    if (it == s_utf8FontCaches.end() || it->second.atlas.texture == 0) return nullptr;
+    return &it->second;
+}
+
+// 换谱面时预热文字图集（现在渲染时也会自动按需补字，这里只做预热）
+void primeUTF8TextAtlas(float fontSize, const char* sampleText) {
+    if (!sampleText || !*sampleText) return;
+    ensureUTF8FontCache(fontSize, sampleText);
 }
 
 bool initFont() {
@@ -378,10 +425,11 @@ void rebuildFontAtlases() {
     memcpy(fontChars, fontAtlas24.chars, sizeof(fontChars));
     fontScale = stbtt_ScaleForPixelHeight(&fontInfo, UI_FONT_SIZE_PX * uiScale);
 
-    for (auto& pair : s_utf8FontAtlases) {
-        if (pair.second.texture != 0) glDeleteTextures(1, &pair.second.texture);
+    for (auto& pair : s_utf8FontCaches) {
+        if (pair.second.atlas.texture != 0) glDeleteTextures(1, &pair.second.atlas.texture);
     }
-    s_utf8FontAtlases.clear();
+    s_utf8FontCaches.clear();
+    s_missingGlyphs.clear();
 
     s_lastBuiltUiScale = uiScale;
 }
@@ -399,12 +447,13 @@ void cleanupFont() {
 	}
 	s_dynamicAsciiAtlases.clear();
 
-    for (auto& pair : s_utf8FontAtlases) {
-        if (pair.second.texture != 0) {
-            glDeleteTextures(1, &pair.second.texture);
+    for (auto& pair : s_utf8FontCaches) {
+        if (pair.second.atlas.texture != 0) {
+            glDeleteTextures(1, &pair.second.atlas.texture);
         }
     }
-    s_utf8FontAtlases.clear();
+    s_utf8FontCaches.clear();
+    s_missingGlyphs.clear();
 
     delete[] fontBitmap;
     fontBitmap = NULL;
@@ -488,72 +537,16 @@ void renderText(const char* text, float screenX, float screenY, float fontSize,
 // UTF-8 文本渲染
 // ============================================================
 
-static UTF8CharInfo* findUTF8Char(UTF8FontAtlas& atlas, int codepoint) {
-    for (auto& ch : atlas.chars) {
-        if (ch.codepoint == codepoint) return &ch;
-    }
-    return nullptr;
+static UTF8CharInfo* findUTF8Char(UTF8FontCache& cache, int codepoint) {
+    auto it = cache.charMap.find(codepoint);
+    return it != cache.charMap.end() ? &it->second : nullptr;
 }
 
-float getUTF8TextWidth(const char* text, float fontSize, float stretchX) {
-    auto it = s_utf8FontAtlases.find((int)fontSize);
-    if (it == s_utf8FontAtlases.end()) {
-        UTF8FontAtlas atlas;
-        if (buildUTF8FontAtlas(atlas, fontSize, text)) {
-            s_utf8FontAtlases[(int)fontSize] = atlas;
-            it = s_utf8FontAtlases.find((int)fontSize);
-        } else {
-            return getTextWidth(text, fontSize) * stretchX;
-        }
-    }
-
-    UTF8FontAtlas& atlas = it->second;
-    float width = 0.0f;
-    const char* p = text;
-    while (*p) {
-        int cp, bytes;
-        if (decodeUTF8(p, cp, bytes)) {
-            if (cp < 128) {
-                FontAtlas* fa = getFontAtlas(fontSize);
-                width += fa->chars[cp].advance;
-            } else {
-                UTF8CharInfo* ch = findUTF8Char(atlas, cp);
-                if (ch) width += ch->advance;
-                else width += atlas.size * 0.5f;
-            }
-            p += bytes;
-        } else {
-            p++;
-        }
-    }
-    return width * stretchX;
-}
-
-// screenY 语义
-void renderUTF8Text(const char* text, float screenX, float screenY, float fontSize,
-                    float stretchX, float stretchY) {
-    auto it = s_utf8FontAtlases.find((int)fontSize);
-    if (it == s_utf8FontAtlases.end()) {
-        UTF8FontAtlas atlas;
-        if (buildUTF8FontAtlas(atlas, fontSize, text)) {
-            s_utf8FontAtlases[(int)fontSize] = atlas;
-            it = s_utf8FontAtlases.find((int)fontSize);
-        } else {
-            renderText(text, screenX, screenY, fontSize, stretchX, stretchY);
-            return;
-        }
-    }
-
-    UTF8FontAtlas& utf8Atlas = it->second;
-    FontAtlas* asciiAtlas = getFontAtlas(fontSize);
-
-    float x = screenX;
-    float baselineY = screenY + ((utf8Atlas.ascent + utf8Atlas.descent) * 0.5f
-                                 + utf8Atlas.size * CENTER_ADJUST) * stretchY;
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glEnable(GL_TEXTURE_2D);
-
+// 在已开启 blend/texture 的状态下连续绘制一段 UTF-8 文本，不改颜色与 GL 开关
+static void drawUTF8TextRun(const char* text, float x, float baselineY,
+                            float stretchX, float stretchY,
+                            UTF8FontCache& cache, FontAtlas* asciiAtlas) {
+    UTF8FontAtlas& utf8Atlas = cache.atlas;
     const char* p = text;
     while (*p) {
         int cp, bytes;
@@ -581,8 +574,8 @@ void renderUTF8Text(const char* text, float screenX, float screenY, float fontSi
             glEnd();
             x += ch.advance * stretchX;
         } else {
-            UTF8CharInfo* ch = findUTF8Char(utf8Atlas, cp);
-            if (!ch) { p += bytes; continue; }
+            UTF8CharInfo* ch = findUTF8Char(cache, cp);
+            if (!ch) { x += utf8Atlas.size * 0.5f * stretchX; p += bytes; continue; }
 
             glBindTexture(GL_TEXTURE_2D, utf8Atlas.texture);
 
@@ -602,10 +595,94 @@ void renderUTF8Text(const char* text, float screenX, float screenY, float fontSi
 
         p += bytes;
     }
+}
+
+float getUTF8TextWidth(const char* text, float fontSize, float stretchX) {
+    UTF8FontCache* cache = ensureUTF8FontCache(fontSize, text);
+    if (!cache) return getTextWidth(text, fontSize) * stretchX;
+
+    const UTF8FontAtlas& atlas = cache->atlas;
+    float width = 0.0f;
+    const char* p = text;
+    while (*p) {
+        int cp, bytes;
+        if (decodeUTF8(p, cp, bytes)) {
+            if (cp < 128) {
+                FontAtlas* fa = getFontAtlas(fontSize);
+                width += fa->chars[cp].advance;
+            } else {
+                UTF8CharInfo* ch = findUTF8Char(*cache, cp);
+                if (ch) width += ch->advance;
+                else width += atlas.size * 0.5f;
+            }
+            p += bytes;
+        } else {
+            p++;
+        }
+    }
+    return width * stretchX;
+}
+
+// screenY 语义
+void renderUTF8Text(const char* text, float screenX, float screenY, float fontSize,
+                    float stretchX, float stretchY) {
+    UTF8FontCache* cache = ensureUTF8FontCache(fontSize, text);
+    if (!cache) {
+        renderText(text, screenX, screenY, fontSize, stretchX, stretchY);
+        return;
+    }
+
+    UTF8FontAtlas& utf8Atlas = cache->atlas;
+
+    float baselineY = screenY + ((utf8Atlas.ascent + utf8Atlas.descent) * 0.5f
+                                 + utf8Atlas.size * CENTER_ADJUST) * stretchY;
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_TEXTURE_2D);
+
+    drawUTF8TextRun(text, screenX, baselineY, stretchX, stretchY, *cache, getFontAtlas(fontSize));
 
     glDisable(GL_TEXTURE_2D);
     glDisable(GL_BLEND);
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+}
+
+// 两段文本共用同一变换与颜色状态渲染，中间插入 gap，整体右对齐到 rightX。
+// 难度符号与定数走同一条绘制流程，不再各自独立定位/设置 GL 状态。
+static void renderUTF8TextPair(const char* left, const char* right, float gap,
+                               float rightX, float centerY, float fontSize) {
+    if (!left) left = "";
+    if (!right) right = "";
+    const bool hasRight = *right != '\0';
+
+    // 先补齐两段码点，避免绘制中途重建图集导致缓存指针失效
+    ensureUTF8FontCache(fontSize, left);
+    UTF8FontCache* cache = ensureUTF8FontCache(fontSize, right);
+    if (!cache) {
+        const float leftW  = getTextWidth(left, fontSize);
+        const float rightW = hasRight ? getTextWidth(right, fontSize) : 0.0f;
+        const float totalW = leftW + (hasRight ? gap + rightW : 0.0f);
+        renderText(left, rightX - totalW, centerY, fontSize);
+        if (hasRight) renderText(right, rightX - rightW, centerY, fontSize);
+        return;
+    }
+
+    const float leftW  = getUTF8TextWidth(left, fontSize);
+    const float rightW = hasRight ? getUTF8TextWidth(right, fontSize) : 0.0f;
+    const float totalW = leftW + (hasRight ? gap + rightW : 0.0f);
+    const float baselineY = centerY +
+        ((cache->atlas.ascent + cache->atlas.descent) * 0.5f
+         + cache->atlas.size * CENTER_ADJUST);
+
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_TEXTURE_2D);
+    FontAtlas* asciiAtlas = getFontAtlas(fontSize);
+    drawUTF8TextRun(left, rightX - totalW, baselineY, 1.0f, 1.0f, *cache, asciiAtlas);
+    if (hasRight)
+        drawUTF8TextRun(right, rightX - rightW, baselineY, 1.0f, 1.0f, *cache, asciiAtlas);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_BLEND);
 }
 
 void intToString(int value, char* out, int maxLen) {
@@ -871,9 +948,8 @@ void renderUI() {
         const char* levelText = chartState.chartLoaded
             ? chartState.currentChart.meta.level.c_str()
             : UI_LEVEL_TEXT;
-        // 难度符号（如 IN/EZ/AT，不带数字）与定数（如 15）拆成两段渲染，
-        // 中间留出比默认空格更宽的间距，避免两者挤在一起。
-        // 定数仍贴右边缘，难度符号在其左侧按 gap 让位。
+        // 难度符号（如 IN/EZ/AT，不带数字）与定数（如 15）共用一次变换与绘制流程，
+        // 只在两段之间留出比默认空格更宽的间距；定数仍贴右边缘。
         const std::string lv(levelText);
         std::string diff, rating;
         const size_t sp = lv.find_first_of(" \t");
@@ -887,20 +963,14 @@ void renderUI() {
         }
         const float gap = 10.0f * uiScale;
         const float levelRight = uiW - padX;
-        const float ratingW = rating.empty() ? 0.0f
-                                             : getUTF8TextWidth(rating.c_str(), bottomFontSize);
-        const float diffW   = getUTF8TextWidth(diff.c_str(), bottomFontSize);
-        const float ratingX = levelRight - ratingW;
-        const float diffX   = ratingX - (rating.empty() ? 0.0f : gap) - diffW;
 
         glPushMatrix();
-        pushUIBindingTransform(binding, uiW - padX,
+        pushUIBindingTransform(binding, levelRight,
                                bottomRowCenterY - bottomFontSize * 0.5f);
         glColor4f(1.0f, 1.0f, 1.0f,
                  gBot.alpha * (binding ? binding->alpha : 1.0f));
-        renderUTF8Text(diff.c_str(), diffX, bottomRowCenterY, bottomFontSize);
-        if (!rating.empty())
-            renderUTF8Text(rating.c_str(), ratingX, bottomRowCenterY, bottomFontSize);
+        renderUTF8TextPair(diff.c_str(), rating.c_str(), gap,
+                           levelRight, bottomRowCenterY, bottomFontSize);
         glPopMatrix();
     }
 

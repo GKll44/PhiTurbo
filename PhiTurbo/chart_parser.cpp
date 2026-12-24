@@ -1027,42 +1027,8 @@ static const float RPEN_Y_HALF = 450.0f;
 static inline float rpenXToNorm(float px) { return (px + RPEN_X_HALF) / (RPEN_X_HALF * 2.0f); }
 static inline float rpenYToNorm(float py) { return (py + RPEN_Y_HALF) / (RPEN_Y_HALF * 2.0f); }
 
-// RPE easing id -> 官方 BlockArea easing id（game.cpp evaluateOfficialEaseRaw）
-// 正弦/指数/圆形/弹力等官方集合没有一一对应，取最接近的幂次档位。
-static int rpenEasingToOfficial(int rpeEase) {
-    switch (rpeEase) {
-        case EASE_LINEAR:       return 0;
-        case EASE_IN_SINE:      return 1;
-        case EASE_OUT_SINE:     return 2;
-        case EASE_IN_OUT_SINE:  return 3;
-        case EASE_IN_QUAD:      return 1;
-        case EASE_OUT_QUAD:     return 2;
-        case EASE_IN_OUT_QUAD:  return 3;
-        case EASE_IN_CUBIC:     return 4;
-        case EASE_OUT_CUBIC:    return 5;
-        case EASE_IN_OUT_CUBIC: return 6;
-        case EASE_IN_QUART:     return 7;
-        case EASE_OUT_QUART:    return 8;
-        case EASE_IN_OUT_QUART: return 9;
-        case EASE_IN_QUINT:     return 10;
-        case EASE_OUT_QUINT:    return 11;
-        case EASE_IN_EXPO:      return 10;
-        case EASE_OUT_EXPO:     return 11;
-        case EASE_IN_CIRC:      return 10;
-        case EASE_OUT_CIRC:     return 11;
-        case EASE_IN_BACK:      return 10;
-        case EASE_OUT_BACK:     return 11;
-        case EASE_IN_ELASTIC:   return 10;
-        case EASE_OUT_ELASTIC:  return 11;
-        case EASE_IN_BOUNCE:    return 10;
-        case EASE_OUT_BOUNCE:   return 11;
-        case EASE_IN_OUT_CIRC:
-        case EASE_IN_OUT_BACK:
-        case EASE_IN_OUT_ELASTIC:
-        case EASE_IN_OUT_BOUNCE:return 12;
-        default:                return 0;
-    }
-}
+// RPEN 的 easingType 直接保留 RPE easing id（1-29），
+// 由 BlockArea::useRpeEasing 让求值端走 applyEasing，不再折算成官方档位。
 
 // RPEN 的 {x,y} 是 RPE 像素坐标，读成引擎归一化坐标
 static void parseRpenPixelCoord(const char*& p, float& outX, float& outY) {
@@ -1192,8 +1158,8 @@ static void buildRpenKeyTrack(const std::vector<RpenBlockEvent>& src, const Char
             case RPEN_MOVE_Y: k0.value = rpenYToNorm(ev.start); k1.value = rpenYToNorm(ev.end); break;
             default:          k0.value = ev.start;               k1.value = ev.end;               break;
         }
-        k0.easing = rpenEasingToOfficial(ev.easing);
-        k1.easing = 0;   // 段间空隙保持线性，不会继承上一段缓动
+        k0.easing = ev.easing;
+        k1.easing = EASE_LINEAR;   // 段间空隙保持线性，不会继承上一段缓动
         k0.anchorX = k1.anchorX = ev.anchorX;
         k0.anchorY = k1.anchorY = ev.anchorY;
         out.push_back(k0);
@@ -1265,7 +1231,7 @@ static void buildRpenRotateEvents(const std::vector<RpenBlockEvent>& src, const 
                                   std::vector<BlockAreaRotateEvent>& out) {
     if (src.empty()) return;
     BlockAreaRotateEvent first;
-    first.time = 0.0f; first.rotation = 0.0f; first.easingType = 0;
+    first.time = 0.0f; first.rotation = 0.0f; first.easingType = EASE_LINEAR;
     first.anchorX = 0.5f; first.anchorY = 0.5f;
     out.push_back(first);
     for (size_t i = 0; i < src.size(); ++i) {
@@ -1273,9 +1239,10 @@ static void buildRpenRotateEvents(const std::vector<RpenBlockEvent>& src, const 
         BlockAreaRotateEvent k0, k1;
         k0.time = chart.timeToSeconds(ev.startTime);
         k1.time = chart.timeToSeconds(ev.endTime);
-        k0.rotation = ev.start; k1.rotation = ev.end;
-        k0.easingType = rpenEasingToOfficial(ev.easing);
-        k1.easingType = 0;
+        // RPE 旋转正向是顺时针，官方 BlockArea 求值按逆时针（标准旋转矩阵），取反对齐
+        k0.rotation = -ev.start; k1.rotation = -ev.end;
+        k0.easingType = ev.easing;
+        k1.easingType = EASE_LINEAR;
         k0.anchorX = k1.anchorX = ev.anchorX;
         k0.anchorY = k1.anchorY = ev.anchorY;
         out.push_back(k0);
@@ -1296,6 +1263,7 @@ static const char* parseRpenBlockAreaList(const char* p, const Chart& chart,
         if (*p != '{') { p = skipValue(p); SKIP_TO_NEXT(); continue; }
         ++p;
         BlockArea area;
+        area.useRpeEasing = true;
         std::vector<RpenBlockEvent> mvX, mvY, rot, scX, scY;
         while (true) {
             p = skipWS(p);
